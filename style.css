@@ -435,3 +435,53 @@ header:has(.mini) .mini{left:calc(50% - 26px)}
  .result-card .score-scroll>div{min-height:32px;padding-block:3px}
  .guess-card .kicker+svg,.room .guess-card .kicker+svg{margin:8px auto 0;width:46px;height:46px}
 }
+
+/* Room clues */
+.host-rules [data-do=net-typed] .label{white-space:normal}
+.host-rules [data-do=net-typed] .switch{flex:none}
+.host-rules [data-do=net-typed] small{font-size:.86rem}
+.typed-turn .category{font-weight:700;margin:4px auto 10px;color:var(--violet)}
+.typed-turn .up-next{margin-top:10px;color:var(--grey);font-size:.94rem}
+.typed-turn .up-next b{color:var(--violet);font-family:var(--round);font-weight:400;margin-left:2px}
+.typed-turn h2{margin-bottom:5px}
+.typed-turn .countdown{margin:3px auto 5px;font-size:1rem}
+.clue-box{margin:14px auto;background:#efe8ff;border:2px solid #d7cbf0;border-radius:19px;overflow:hidden}
+.log-label{display:flex;align-items:center;gap:8px;text-align:left;font:1.08rem var(--round);padding:10px 12px 8px}
+.clue-list{min-height:76px;max-height:min(29svh,245px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 10px 8px;scrollbar-color:#ac97df transparent}
+.clue-list:focus-visible{outline-offset:-4px}
+.log-round{font-size:.76rem;color:#634896;font-weight:700;display:flex;align-items:center;gap:9px;margin:2px 0 6px;letter-spacing:.04em;text-transform:uppercase}
+.log-round:before,.log-round:after{content:"";height:1px;flex:1;background:#d2c4eb}
+.clue-line{display:flex;align-items:center;gap:6px;padding:3px 0 6px;text-align:left}
+.clue-line b{flex:0 1 38%;font-size:.91rem;line-height:1.2;min-width:0;overflow-wrap:anywhere}
+.clue-line span{background:#fff;flex:1;min-width:0;overflow-wrap:anywhere;border-radius:12px 12px 12px 3px;padding:8px 11px;box-shadow:0 2px #d9cdec;font-weight:700}
+.clue-line.mine span{background:#ffe576;box-shadow:0 2px #edc453}
+.clue-list .log-start{font-size:.96rem;max-width:23ch;margin:12px auto}
+.clue-box.compact{margin:12px auto 4px;border-radius:16px}
+.compact .clue-list{min-height:0;max-height:clamp(103px,19svh,172px)}
+.compact .log-label{font-size:.98rem;padding-block:6px 4px}
+.compact .log-label svg{width:21px;height:21px}
+.compact .clue-line{padding-block:3px}
+.compact .clue-line span{font-size:.94rem;padding:6px 9px}
+.composer{text-align:left;margin:13px 0 3px}
+.composer label{display:block;font:1.22rem var(--round)}
+.composer small{display:block;color:var(--grey);font-size:.92rem;margin:4px auto 9px;line-height:1.28}
+#clueWord{width:100%;min-height:53px;background:white;border:2.5px solid var(--ink);border-radius:15px;padding:12px 14px;box-shadow:inset 0 3px #eee7ff;font-size:1.14rem}
+#clueWord:focus{outline:3px solid #ae91fb;outline-offset:1px}
+#clueError:not(:empty){margin-top:8px;font-size:.94rem}
+.typed-turn .typing-status{font-weight:700;margin:17px auto 7px}
+.score-scroll .earned{font-size:.9rem;white-space:nowrap}
+.room.vote .votes{margin-top:14px}
+@media(max-height:740px){
+ .typed-turn .clue-list{max-height:22svh}
+ .typed-turn .clue-box,.composer{margin:9px auto}
+ .typed-turn .up-next{margin-top:7px}
+ .composer small{font-size:.86rem}
+ .log-label{padding-block:6px}
+ .typed-turn h2{font-size:1.65rem}
+}
+@media(max-width:358px){
+ .clue-line b{font-size:.84rem}
+ .clue-line span{padding-inline:7px}
+ .host-rules [data-do=net-typed] .label{font-size:1.1rem}
+ .score-scroll .earned{font-size:.78rem}
+}

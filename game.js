@@ -80,8 +80,9 @@ function begin(next=false){
   localMatch.num++;
   const deal=shuffle(people(),[round?.deal]);
   const order=shuffle(people(),[deal,round?.order]);
-  const spies=shuffle(people()).slice(0,prefs.spies);
-  round={deal,order,spies,turn:0,lap:1,votes:[],...draw(selectedPacks())};
+  const spies=fairSpies(localMatch.players,prefs.spies);
+  saveLocalPoints();
+  round={deal,order,spies,turn:0,lap:1,votes:[],voter:0,correct:[],counts:people().map(()=>0),...draw(selectedPacks())};
   screen('pass');
 }
 function header(){
@@ -165,12 +166,15 @@ function choice(){
   return pollScreen(prefs,localMatch.num,round.lap,player(round.order[round.turn]));
 }
 function vote(){
-  const n=prefs.spies;
-  return `<section class="panel round">${roundTitle(prefs,localMatch.num,round.lap)}<h2>Who’s bluffing?</h2>
-    <p>Point together. Choose ${n===1?'the suspect':'the '+n+' suspects'} backed by more than half the group. ${n===1?'If nobody has a majority':'If there aren’t enough majority picks'}, the ${n===1?'imposter escapes':'imposters escape'}.</p>
-    <div class="votes">${people().map(i=>`<button data-do="pick" aria-pressed="false" data-id="${i}"><i>${icon('check',16)}</i><span>${player(i)}</span></button>`).join('')}</div>
+  const n=prefs.spies,id=round.order[round.voter];
+  const progress=`<div class="progress"><strong>Vote ${round.voter+1} of ${prefs.size}</strong><span><i style="width:${100*(round.voter+1)/prefs.size}%"></i></span></div>`;
+  return `${progress}<section class="panel round">${roundTitle(prefs,localMatch.num,round.lap)}
+    <div class="poll-player">Pass to <b>${player(id)}</b></div>
+    <h2>Who’s bluffing?</h2>
+    <p>Choose ${n===1?'one suspect':n+' suspects'} privately. You can still score if the group gets it wrong.</p>
+    <div class="votes">${people().filter(i=>i!==id).map(i=>`<button data-do="pick" aria-pressed="false" data-id="${i}"><i>${icon('check',16)}</i><span>${player(i)}</span></button>`).join('')}</div>
     <b class="tally" aria-live="polite">0 of ${n} selected</b></section>
-    ${playBtn('reveal','Confirm vote','check','disabled')}${secondary('noMajority','No majority')}`;
+    ${playBtn('reveal','Lock in vote','lock','disabled')}`;
 }
 function pick(i){
   const v=round.votes;
@@ -202,13 +206,13 @@ function dismiss(){if(modal==='custom')return categorySheet();closeSheet()}
 function help(){
   const rule=(ico,label,text)=>`<div>${icon(ico,42)}<div><h3>${label}</h3><p>${text}</p></div></div>`;
   openSheet('help','How to play',`<div class="scroll instructions">
-    ${rule('players','Choose how to play','Pass one phone between 3–20 friends, or host a room. Friends join with the QR, link or code. Keep the host tab open. Everyone gives clues out loud.')}
-    ${rule('card','Read your card once','Players see the same secret word. Imposters get the category and, if enabled, one hint at the start. Keep your role for the whole game.')}
-    ${rule('chat','Take turns','When your name comes up, say one clue out loud and tap Next. Never say the secret. Twist cards change the rules for everyone each round.')}
-    ${rule('repeat','Vote or keep going','After everyone speaks, choose privately. A majority can start voting early. Otherwise, the same group goes again in a new order. The last round goes straight to voting.')}
-    ${rule('vote','Catch the imposter','In a room, vote privately. On one phone, point together and enter the result. Each imposter needs more than half the votes to be caught. If any escape, the imposters win.')}
+    ${rule('players','Choose how to play','Pass one phone between 3–20 friends, or host a room. Friends join with the QR, link or code. Keep the host tab open. Playing apart? The host can switch on Typed clues in the lobby.')}
+    ${rule('card','Read your card once','Players see the same secret word. Imposters get the category and, if enabled, one hint at the start. Keep your role until the vote. New games favour people who have been the imposter less often.')}
+    ${rule('chat','Take turns','Say your clue and tap Next, or type it and tap Send clue. Everyone in the room sees typed clues. Never give away the secret.')}
+    ${rule('repeat','Vote or keep going','After everyone gives a clue, choose privately. A majority can start voting early. Otherwise, the same group goes again in a new order. The last round goes straight to voting.')}
+    ${rule('vote','Catch the imposter','Everyone votes privately, including when you pass one phone around. Each imposter needs more than half the votes to be caught. If any escape, the imposters win.')}
     ${rule('spy','One last guess','If all imposters are caught, each gets one try at the secret. One correct answer wins it for the imposters. If they all miss or pass, the other players win.')}
-    ${rule('trophy','Keep score','Each person on the winning side gets one point per game. Tap the trophy to see the tally. Play again keeps the points. Reset in the lobby or on the one-phone setup screen.')}
+    ${rule('trophy','Keep score','Each winner earns 1 point. If the imposters escape the vote, anyone who picked all of them also gets 1. A correct final guess gives only the imposters points. Nobody earns more than 1 per game. Tap the trophy for totals.')}
     </div>`,playBtn('close','Got it','check'))
 }
 function names(){
@@ -318,7 +322,7 @@ function handle(b){
   const {do:action,key,delta,id,pack}=b.dataset;
   if((action==='show'||action==='pass')&&performance.now()<protectedUntil)return;
   if(action!=='sound')sound(action==='start'?'start':'click');
-  if(['rules','tab','twists','ruleStep','time','rHints','rTwists','resetRules','rulesDone'].includes(action))return handleRules(b);
+  if(['rules','tab','twists','ruleStep','time','rHints','rTyped','rTwists','resetRules','rulesDone'].includes(action))return handleRules(b);
   if(action.startsWith('net-'))return roomAction(b);
   if(room&&action==='quit'){cover();return askLeave()}
   switch(action){
@@ -328,7 +332,7 @@ function handle(b){
     case 'resetScores':if(mode==='setup')resetPrompt('');break;
     case 'confirmReset':
       if(mode==='setup'&&modal==='resetScores'){
-        localMatch={num:0,players:currentTeam().map(p=>({...p,score:0}))};
+        localMatch={num:0,players:currentTeam().map(p=>({...p,score:0,deals:0,lastSpy:false}))};
         saveLocalPoints();closeSheet();notice('Points reset');
       }break;
     case 'close':dismiss();break;
@@ -356,11 +360,7 @@ function handle(b){
     case 'advance':localAdvance();break;
     case 'pollVote':case 'pollMore':localPoll(action==='pollVote');break;
     case 'pick':pick(+id);break;
-    case 'reveal':if(round.votes.length===prefs.spies)localDecision(true);break;
-    case 'noMajority':
-      if(mode==='vote')openSheet('noMajority','No majority?','<div class="scroll"><p>The imposter side will win this game.</p></div>',
-        playBtn('close','Back to vote','')+'<button class="link danger" data-do="escape">Confirm no majority</button>');break;
-    case 'escape':if(modal==='noMajority'){closeSheet();localDecision(false)}break;
+    case 'reveal':localDecision();break;
     case 'guess':{
       const value=readGuess();
       if(value)localGuess(value);
@@ -376,6 +376,10 @@ function handle(b){
   }
 }
 document.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.isComposing&&e.target?.id==='clueWord'&&!e.repeat){
+    e.preventDefault();
+    if(!modal)main.querySelector('[data-do="net-clue"]')?.click();
+  }
   if(e.key==='Enter'&&!e.isComposing&&e.target?.id==='guessWord'&&!e.repeat){
     e.preventDefault();
     if(!modal)main.querySelector('[data-do="guess"],[data-do="net-guess"]')?.click();
@@ -384,7 +388,7 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('click',e=>{
   const b=e.target.closest('button[data-do]');
   if(!b||b.disabled)return;
-  if(['advance','pollVote','pollMore','net-advance','net-pollVote','net-pollMore','net-skipTurn'].includes(b.dataset.do)){
+  if(['advance','pollVote','pollMore','reveal','net-advance','net-pollVote','net-pollMore','net-skipTurn'].includes(b.dataset.do)){
     if(performance.now()<protectedUntil)return;
     protectedUntil=performance.now()+370;
   }

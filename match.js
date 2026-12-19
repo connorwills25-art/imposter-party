@@ -1,11 +1,48 @@
 'use strict';
 
-// A strict majority is required for every suspect.
+// Keep role history on the host. A new arrival starts alongside the least-dealt player.
+function fairSpies(players, n) {
+  let base = Infinity;
+  for (const p of players) if (Number.isSafeInteger(p.deals)) base = Math.min(base, p.deals);
+  for (const p of players) if (!Number.isSafeInteger(p.deals)) p.deals = isFinite(base) ? base : 0;
+  // Shuffle first so equally experienced candidates have an equal chance.
+  const pool = shuffle(players).sort((a,b) => Number(!!a.lastSpy) - Number(!!b.lastSpy) || a.deals - b.deals);
+  const chosen = pool.slice(0,n);
+  // Occasionally allow a one-deal lead, so the last unseen role isn't a giveaway.
+  // Never substitute someone from the previous game or two ahead of the minimum.
+  const alternate = pool[n];
+  if (alternate && !alternate.lastSpy && alternate.deals === pool[0].deals + 1 && random(4) === 1) {
+    chosen[0] = alternate;
+  }
+  const selected = new Set(chosen.map(p => p.id));
+  for (const p of players) {
+    p.lastSpy = selected.has(p.id);
+    if (p.lastSpy) p.deals++;
+  }
+  return shuffle([...selected]);
+}
+
+function scoringIds(ids, spies, reason, correct = []) {
+  const team = new Set(spies);
+  const accurate = new Set(correct);
+  return ids.filter(id => reason === 'missed' ? !team.has(id) :
+    team.has(id) || (reason === 'escaped' && accurate.has(id)));
+}
+
+// Validate the text only. Testing it against the secret would give the role away.
+function clueText(raw) {
+  if (typeof raw !== 'string') return '';
+  const value = raw.replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g,' ')
+    .replace(/\s+/g,' ').trim();
+  return value.length <= 60 && /[^\s\p{Cf}\p{M}]/u.test(value) ? value : '';
+}
+
 function guessKey(raw) {
   if (typeof raw !== 'string') return '';
   return raw.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 }
 
+// A strict majority is required for every suspect.
 function resolveBallots(ids, counts, ballots, n) {
   if (!Number.isSafeInteger(ballots) || ballots < 1 || !Number.isSafeInteger(n) || n < 1)
     return {suspects:[], majority:false};
@@ -21,7 +58,7 @@ function roomEngine(state, action, actor, options) {
   if (!action || action.seq !== state.seq || !Number.isSafeInteger(action.seq)) return false;
   const host = actor === 'p0';
   if (!players.some(p => p.id === actor && p.online)) return false;
-  if (!host && !['ready','advance','pollVote','pollMore','vote','guess','passGuess'].includes(action.type)) return false;
+  if (!host && !['ready','advance','clue','pollVote','pollMore','vote','guess','passGuess'].includes(action.type)) return false;
 
   const ids = players.map(p => p.id);
   const roster = new Set(ids);
@@ -42,7 +79,7 @@ function roomEngine(state, action, actor, options) {
   }
   function reset() {
     state.num = 0;
-    for (const key of ['drawn','spies','ready','voted','counts','lap','order','turn','twist','chosen','voteNow','guesses','ballot','result']) {
+    for (const key of ['drawn','spies','ready','voted','counts','correct','clues','lap','order','turn','twist','chosen','voteNow','guesses','ballot','result']) {
       delete state[key];
     }
   }
@@ -56,8 +93,10 @@ function roomEngine(state, action, actor, options) {
     if (fresh) reset();
     state.num++;
     state.drawn = drawn;
-    state.spies = shuffle(ids).slice(0, spies);
+    state.spies = fairSpies(players, spies);
     state.ready = [];
+    state.clues = [];
+    state.correct = [];
     state.lap = 0;
     delete state.result;
     delete state.guesses;
@@ -70,7 +109,7 @@ function roomEngine(state, action, actor, options) {
     state.lap++;
     state.turn = 0;
     state.order = shuffle(ids, state.order ? [state.order] : []);
-    const twists = settings.twists ? TWISTS.filter(t => t.title !== state.twist?.title) : [];
+    const twists = settings.twists && !settings.typed ? TWISTS.filter(t => t.title !== state.twist?.title) : [];
     state.twist = twists.length ? twists[random(twists.length)] : null;
     state.deadline = settings.seconds ? options.now + settings.seconds * 1000 : 0;
     return enter('clues');
@@ -100,13 +139,10 @@ function roomEngine(state, action, actor, options) {
   }
   function score(reason) {
     const win = reason === 'missed';
-    const spies = new Set(state.spies);
-    const winners = [];
-    for (const p of players) {
-      if (spies.has(p.id) === win) continue;
-      p.score++;
-      winners.push(p.id);
-    }
+    const winners = scoringIds(ids,state.spies,reason,state.correct);
+    const recipients = new Set(winners);
+    for (const p of players) if (recipients.has(p.id)) p.score++;
+    delete state.correct;
     state.result = {spies:state.spies.slice(), ...state.ballot, word:state.drawn.word,
       win, counts:state.counts, reason, guesses:state.guesses, winners};
     return enter('result');
@@ -137,7 +173,11 @@ function roomEngine(state, action, actor, options) {
   switch (action.type) {
     case 'resetScores':
       if (phase !== 'lobby') return false;
-      for (const p of players) p.score = 0;
+      for (const p of players) {
+        p.score = 0;
+        p.deals = 0;
+        p.lastSpy = false;
+      }
       return enter('lobby');
     case 'lobby':
       if (phase === 'lobby') return false;
@@ -156,7 +196,15 @@ function roomEngine(state, action, actor, options) {
     case 'skip':
       return phase === 'cards' && allOnlineDone(state.ready) && clueLap();
     case 'advance':
-      return phase === 'clues' && actor === state.order[state.turn] && endTurn();
+      return !settings.typed && phase === 'clues' && actor === state.order[state.turn] && endTurn();
+    case 'clue': {
+      if (!settings.typed || phase !== 'clues' || actor !== state.order[state.turn]) return false;
+      const text = clueText(action.text);
+      if (!text) return false;
+      state.clues.push({id:actor,lap:state.lap,text});
+      if (state.clues.length > 100) state.clues.shift();
+      return endTurn();
+    }
     case 'skipTurn':
       return phase === 'clues' &&
         players.some(p => p.id === state.order[state.turn] && !p.online) && endTurn();
@@ -171,8 +219,9 @@ function roomEngine(state, action, actor, options) {
     case 'vote':
       if (phase !== 'vote' || state.voted.includes(actor) ||
           !validPicks(settings.spies, roster, actor)) return false;
-      // Keep the turnout list and aggregate totals, never a voter-to-picks mapping.
+      // Only the host keeps track of exact catches. Never retain a ballot.
       state.voted.push(actor);
+      if (state.spies.every(id => action.ids.includes(id))) state.correct.push(actor);
       for (const id of action.ids) state.counts[id]++;
       return state.voted.length === players.length ? resolve() : true;
     case 'finish':
@@ -190,14 +239,17 @@ function roomEngine(state, action, actor, options) {
 function roomView(state, actor) {
   const {phase, seq, num, settings, players} = state;
   const {rounds, laps, seconds, spies, hints, twists, category} = settings;
+  const typed = !!settings.typed;
   const view = {
-    phase, seq, num, settings:{rounds,laps,seconds,spies,hints,twists,category},
+    phase, seq, num, settings:{rounds,laps,seconds,spies,hints,typed,twists:!typed && twists,category},
     players:players.map(({id,name,online,score}) => ({id,name,online,score})),
     lap:state.lap || 0, ready:phase === 'cards' ? state.ready.slice() : [],
     turn:phase === 'clues' ? state.turn : 0,
     chosen:phase === 'choice' ? state.chosen.slice() : [],
     voted:phase === 'vote' ? state.voted.slice() : [],
     order:phase === 'clues' ? state.order.slice() : [],
+    clues:typed && phase !== 'cards' && phase !== 'lobby' ?
+      state.clues.slice(-100).map(({id,lap,text}) => ({id,lap,text})) : [],
     twist:null, deadline:phase === 'clues' ? state.deadline : 0
   };
   if (phase === 'lobby') return view;
@@ -208,7 +260,7 @@ function roomView(state, actor) {
     const spy = state.spies.includes(actor);
     view.card = {spy, text:spy ? (hints ? hint : '') : word};
   }
-  if (phase === 'clues' && state.twist) {
+  if (phase === 'clues' && !typed && state.twist) {
     const {title,rule} = state.twist;
     view.twist = {title,rule};
   }
