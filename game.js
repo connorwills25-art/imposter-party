@@ -1,0 +1,368 @@
+'use strict';
+const $=s=>document.querySelector(s), main=$('#game'), sheet=$('#sheet'), nav=$('#nav');
+const clean=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm=s=>s.normalize('NFD').toLowerCase().replace(/[^\p{L}\d]/gu,'');
+const count=n=>n.toLocaleString('en-AU');
+const range=n=>Array.from({length:n},(_,i)=>i);
+const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem('imp.v1.'+key))??fallback}catch{return fallback}};
+const save=(key,value)=>{try{localStorage.setItem('imp.v1.'+key,JSON.stringify(value));return true}catch{return false}};
+let prefs=read('options',{size:6,spies:1,hints:true,names:[],selected:null,sound:true});
+let custom=read('custom',[]), historyWords=read('used',[]), used=new Set(historyWords);
+let round=null, mode='setup', modal='', selections, filter='', search='', editId=null, audio, tipTimer;
+const allPacks=()=>[...custom,...PACKS];
+const selectedPacks=()=>allPacks().filter(p=>!prefs.selected||prefs.selected.includes(p.id));
+if(!selectedPacks().length)prefs.selected=null;
+const people=()=>range(prefs.size);
+const maxSpies=()=>Math.floor((prefs.size-1)/2);
+const player=i=>clean(prefs.names[i]||'Player '+(i+1));
+const saveOptions=()=>save('options',prefs);
+const playBtn=(action,label,ico='play',attr='')=>`<button class="primary" data-do="${action}" ${attr}>${ico?icon(ico,25):''}${label}</button>`;
+const secondary=(action,label)=>`<button class="secondary" data-do="${action}">${label}</button>`;
+function notice(text){
+  clearTimeout(tipTimer);$('#notice').textContent=text;
+  tipTimer=setTimeout(()=>$('#notice').textContent='',3000);
+}
+function sound(kind='click'){
+  if(!prefs.sound)return;
+  try{
+    audio??=new (window.AudioContext||window.webkitAudioContext)();
+    if(audio.state==='suspended')audio.resume().catch(()=>{});
+    const notes=kind==='win'?[392,523,659,784]:kind==='start'?[392,587]:[480];
+    notes.forEach((hz,i)=>{
+      const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*.09;
+      o.type='sine';o.frequency.setValueAtTime(hz,t);o.frequency.exponentialRampToValueAtTime(hz*1.18,t+.06);
+      g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(.085,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+.105);
+      o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+.12);
+    });
+  }catch{}
+}
+function random(n){
+  const a=new Uint32Array(1),limit=2**32-(2**32%n);
+  do{crypto.getRandomValues(a)}while(a[0]>=limit);
+  return a[0]%n;
+}
+function shuffle(list,avoid=[]){
+  const a=list.slice();
+  do{
+    for(let i=a.length-1;i>0;i--){let j=random(i+1);[a[i],a[j]]=[a[j],a[i]]}
+  }while(a.length>1&&avoid.some(other=>other&&other.join()===a.join()));
+  return a;
+}
+// Each word stays out of the draw until the active selection runs out.
+// Changing packs preserves history for packs outside the selection.
+function draw(pool){
+  const available=pool.map(p=>({pack:p,words:p.words.filter(w=>!used.has(norm(w[0])))})).filter(p=>p.words.length);
+  let choice;
+  if(!available.length){
+    for(const p of pool)for(const [word] of p.words)used.delete(norm(word));
+    if(historyWords.length&&pool.reduce((n,p)=>n+p.words.length,0)>1){
+      const last=historyWords.at(-1);
+      for(const p of pool){
+        const words=p.words.filter(w=>norm(w[0])!==last);
+        if(words.length)available.push({pack:p,words});
+      }
+    }
+    if(!available.length)for(const p of pool)available.push({pack:p,words:p.words});
+  }
+  choice=available[random(available.length)];
+  const [word,hint]=choice.words[random(choice.words.length)];
+  used.add(norm(word));historyWords=[...used];save('used',historyWords);
+  return {word,hint,cat:choice.pack.name,emoji:choice.pack.icon};
+}
+function begin(){
+  const deal=shuffle(people(),[round?.deal]);
+  const order=shuffle(people(),[deal,round?.order]);
+  const spies=shuffle(people()).slice(0,prefs.spies);
+  round={deal,order,spies,turn:0,lap:1,votes:[],...draw(selectedPacks())};
+  screen('pass');
+}
+function header(){
+  const playing=mode!=='setup';
+  nav.innerHTML=`<button data-do="${playing?'quit':'sound'}" aria-label="${playing?'Leave round':prefs.sound?'Mute sound':'Enable sound'}" class="tool">${icon(playing?'x':prefs.sound?'sound':'mute',23)}</button>
+    ${playing?'<img class="mini" src="logo.svg" alt="Imposter">':''}
+    <button class="tool rules" data-do="help" aria-label="How to play"><span>${icon('help',22)}</span><b>How to play</b></button>`;
+}
+function screen(next){
+  mode=next;
+  header();
+  const render={setup,pass,secret,clues,vote,result}[mode];
+  main.className=mode;
+  main.innerHTML=render();
+  main.focus({preventScroll:true});
+  window.scrollTo(0,0);
+}
+function stepper(key,value,min,max,label){
+  return `<div class="stepper"><button aria-label="Fewer ${label}" data-do="step" data-key="${key}" data-delta="-1" ${value<=min?'disabled':''}>${icon('minus',21)}</button><strong aria-live="polite">${value}</strong><button aria-label="More ${label}" data-do="step" data-key="${key}" data-delta="1" ${value>=max?'disabled':''}>${icon('plus',21)}</button></div>`;
+}
+function setup(){
+  const selected=selectedPacks(), n=selected.length, words=selected.reduce((s,p)=>s+p.words.length,0);
+  const title=n===allPacks().length?'All '+n:n===1?selected[0].name:n+' selected';
+  const named=people().some(i=>prefs.names[i]);
+  return `<div class="setup-inner">
+  <h1><img class="logo" alt="Imposter" src="logo.svg"></h1>
+  <section aria-label="Game settings" class="panel settings">
+    <div class="row"><button class="label" data-do="names">${icon('players',42)}<span>Players<small class="edit">${named?'Edit names':'Add names'} ${icon('edit',14)}</small></span></button>
+      ${stepper('size',prefs.size,3,20,'players')}</div>
+    <div class="row"><div class="label">${icon('spy',42)}Imposters</div>
+      ${stepper('spies',prefs.spies,1,maxSpies(),'imposters')}</div>
+    <button class="row" data-do="packs"><span class="label">${icon('packs',42)}<span>Categories<small>${count(words)} ${words===1?'word':'words'}</small></span></span>
+      <span class="select-value"><b>${clean(title)}</b>${icon('chev',18)}</span></button>
+    <button class="row" data-do="hint" role="switch" aria-checked="${prefs.hints}"><span class="label">${icon('hint',42)}Imposter hint</span><span class="switch"><i>${prefs.hints?icon('check',16):''}</i></span></button>
+  </section>
+  ${playBtn('start','Start game')}
+  </div>`;
+}
+function change(key,delta){
+  if(key==='size')prefs.size=Math.min(20,Math.max(3,prefs.size+delta));
+  prefs.spies=Math.max(1,Math.min(maxSpies(),prefs.spies+(key==='spies'?delta:0)));
+  saveOptions();
+  const steppers=main.querySelectorAll('.stepper');
+  if(key==='size')main.querySelector('.edit').firstChild.textContent=people().some(i=>prefs.names[i])?'Edit names ':'Add names ';
+  ['size','spies'].forEach((k,i)=>{
+    const group=steppers[i];
+    group.querySelector('strong').textContent=prefs[k];
+    group.firstElementChild.disabled=prefs[k]<=(i?1:3);
+    group.lastElementChild.disabled=prefs[k]>=(i?maxSpies():20);
+  });
+}
+function progress(){
+  return `<div class="progress"><strong>Card ${round.turn+1} of ${prefs.size}</strong><span><i style="width:${100*(round.turn+1)/prefs.size}%"></i></span></div>`;
+}
+function pass(){
+  const initial=round.turn===0&&people().some(i=>!prefs.names[i]);
+  return `${progress()}<div class="panel identity">
+    <div class="kicker">Pass the phone to</div>
+    <h2>${player(round.deal[round.turn])}</h2>
+    <div class="back-card"><i>?</i></div>
+    <p>${initial?'Pick your player numbers before looking.':'Make sure only you can see the screen.'}</p>
+    </div>${playBtn('show','Reveal my card','eye')}`;
+}
+function secret(){
+  const spy=round.spies.includes(round.deal[round.turn]);
+  return `${progress()}<div class="panel identity private">
+    <div class="kicker">${player(round.deal[round.turn])}</div>
+    <h2>${spy?'You’re an imposter!':'You’re a player!'}</h2>
+    <div class="category">${round.emoji} ${clean(round.cat)}</div>
+    <div class="reveal"><div class="kicker">${spy?(prefs.hints?'Your hint':'No hint'):'Secret word'}</div>
+    <strong>${spy?(prefs.hints?clean(round.hint):'???'):clean(round.word)}</strong></div>
+    <p>${spy?'Blend in and try to work out the word.':'Give a clue without saying the word.'}</p>
+  </div>${playBtn('pass',round.turn+1===prefs.size?'Hide & start clues':'Hide & pass','lock')}`;
+}
+function categoryLine(){return `<div class="category">${round.emoji} ${clean(round.cat)}</div>`}
+function clues(){
+  return `<section class="panel round">
+    <div class="kicker">Clue round ${round.lap}</div>
+    <h2>Give one clue each</h2>
+    ${categoryLine()}
+    <p>Go in this order. Don’t say the secret word or repeat a clue.</p>
+    <ol class="lineup">${round.order.map((i,j)=>`<li><b>${j+1}</b><span>${player(i)}</span></li>`).join('')}</ol>
+  </section>${playBtn('toVote','Time to vote','')}${secondary('again','Another clue round')}`;
+}
+function vote(){
+  const n=prefs.spies;
+  return `<section class="panel round"><div class="kicker">Group vote</div><h2>Who’s bluffing?</h2>
+    <p>Point at the same time. Select the ${n===1?'person':n+' people'} with the most votes. If tied, take another clue round.</p>
+    <div class="votes">${people().map(i=>`<button data-do="pick" aria-pressed="false" data-id="${i}"><i>${icon('check',16)}</i><span>${player(i)}</span></button>`).join('')}</div>
+    <b class="tally" aria-live="polite">0 of ${n} selected</b></section>
+    ${playBtn('reveal','Reveal results','eye','disabled')}${secondary('again','Another clue round')}`;
+}
+function pick(i){
+  const v=round.votes;
+  if(v.includes(i))v.splice(v.indexOf(i),1);
+  else if(v.length===prefs.spies&&prefs.spies===1)v[0]=i;
+  else if(v.length<prefs.spies)v.push(i);
+  else {notice('Deselect a player to change your vote.');return}
+  for(const b of main.querySelectorAll('[data-do=pick]'))b.setAttribute('aria-pressed',v.includes(+b.dataset.id));
+  $('.tally').textContent=`${v.length} of ${prefs.spies} selected`;
+  $('[data-do=reveal]').disabled=v.length!==prefs.spies;
+}
+function result(){
+  const hits=round.spies.filter(i=>round.votes.includes(i)).length, win=hits===prefs.spies;
+  return `<section class="panel round result-card">
+    ${icon(win?'trophy':'spy',74)}
+    <h2>${win?'Players win!':prefs.spies===1?'Imposter wins!':'Imposters win!'}</h2>
+    <p>${prefs.spies===1?(win?'You caught the imposter.':'The imposter got away!'):'You caught '+hits+' of '+prefs.spies+' imposters.'}</p>
+    <div class="reveal"><div class="kicker">${prefs.spies===1?'The imposter':'The imposters'}</div>
+    <strong>${round.spies.map(player).join(', ')}</strong></div>
+    <div class="summary"><div>Secret word<b>${clean(round.word)}</b></div>
+    ${prefs.hints?`<div>Hint<b>${clean(round.hint)}</b></div>`:''}
+    <div>Group vote<b>${round.votes.map(player).join(', ')}</b></div></div>
+    </section>${playBtn('start','Play again','repeat')}${secondary('home','Game settings')}`;
+}
+
+// Secondary screens share a native modal so focus stays within the active controls.
+function openSheet(key,title,content,footer=''){
+  modal=key;
+  sheet.innerHTML=`<div class="sheet-head"><h2 id="sheetTitle">${title}</h2><button data-do="close" class="close" aria-label="Close">${icon('x')}</button></div>${content}${footer?'<div class="sheet-foot">'+footer+'</div>':''}`;
+  if(!sheet.open)sheet.showModal();
+  sheet.scrollTop=0;
+  sheet.querySelector('.close').focus({preventScroll:true});
+}
+function closeSheet(){sheet.close();modal=''}
+function dismiss(){if(modal==='custom')return categorySheet();closeSheet()}
+function help(){
+  const rule=(ico,label,text)=>`<div>${icon(ico,42)}<div><h3>${label}</h3><p>${text}</p></div></div>`;
+  openSheet('help','How to play',`<div class="scroll instructions">
+    ${rule('players','Choose your crew','Play with 3–20 people. Add names or agree on player numbers. Choose one or more categories.')}
+    ${rule('card','Pass the phone','Look at your card in private, then hide it. Everyone gets the category. Players see the same word. Imposters get a one-word hint if hints are on.')}
+    ${rule('chat','Give a clue','Follow the shuffled order. Say one related word each, without naming the answer. If you’re an imposter, bluff your way through.')}
+    ${rule('vote','Find the imposters','Discuss, then point to your suspects together. Tap the top suspects to check. Catch every imposter to win. If anyone slips through, the imposters win.')}
+    </div>`,playBtn('close','Got it','check'))
+}
+function names(){
+  openSheet('names','Player names',`<div class="scroll"><p>Leave a name blank to use the player number.</p>
+    <div class="name-grid">${people().map(i=>`<label><span>${i+1}</span><input type="text" maxlength="18" aria-label="Player ${i+1} name" placeholder="Player ${i+1}" autocomplete="off" value="${clean(prefs.names[i]||'')}" enterkeyhint="${i+1===prefs.size?'done':'next'}"></label>`).join('')}</div>
+    <button class="link" data-do="clearNames">Clear names</button><div class="error" role="alert"></div></div>`,playBtn('saveNames','Save names','check'));
+}
+function saveNames(){
+  const inputs=[...sheet.querySelectorAll('input')],newNames=inputs.map(el=>el.value.trim().replace(/\s+/g,' '));
+  const seen=new Set();
+  for(const [i,name] of newNames.entries()){
+    const k=(name||'Player '+(i+1)).toLowerCase();
+    const reserved=/^player ([1-9]|1\d|20)$/.exec(k);
+    if(seen.has(k)||(reserved&&Number(reserved[1])!==i+1)){
+      const error=reserved?'Use your own player number or choose a nickname.':'Give each player a different name.';
+      inputs[i].focus();inputs[i].setCustomValidity(error);inputs[i].reportValidity();
+      inputs[i].setCustomValidity('');$('.error').textContent=error;return;
+    }
+    seen.add(k);
+  }
+  prefs.names=newNames;saveOptions();closeSheet();screen('setup');
+}
+const quick=['Foods','Animals','Fruits','Movies','Sports','Jobs','Countries','Everyday Objects','Clothing','TV Shows','Drinks','Hobbies'];
+function categorySheet(reset=false){
+  if(reset){selections=new Set(selectedPacks().map(p=>p.id));filter='All';search=''}
+  const facets=['All','Quick mix',...(custom.length?['My packs']:[]),...new Set(PACKS.map(p=>p.group))];
+  if(!facets.includes(filter))filter='All';
+  openSheet('packs','Categories',`<div class="pack-top">
+    <label class="search">${icon('search',21)}<input autocomplete="off" aria-label="Search categories" placeholder="Search categories" type="search" value="${clean(search)}"></label>
+    <div class="facets">${facets.map(f=>`<button data-do="filter" aria-pressed="${f===filter}">${f}</button>`).join('')}</div>
+    <div class="pick-tools"><button class="link" data-do="allPacks">Select all</button><button class="link" data-do="clearPacks">Clear</button><button class="link" data-do="custom">${icon('plus',17)} New pack</button></div></div>
+    <div class="scroll pack-list"></div>`,`<div class="pack-total" aria-live="polite"></div>${playBtn('apply','Done','check')}`);
+  sheet.querySelector('[aria-pressed=true]').scrollIntoView({block:'nearest',inline:'nearest'});
+  fillList();
+}
+function filtered(){
+  return allPacks().filter(p=>(filter==='All'||p.group===filter||filter==='Quick mix'&&quick.includes(p.name))&&norm(p.name).includes(norm(search)));
+}
+function fillList(){
+  const list=filtered(),el=$('.pack-list');
+  el.innerHTML=(filter!=='All'||search.trim())&&list.length?`<button data-do="only" class="only">${list.length===1?'Use only this category':'Use just these '+list.length+' categories'}</button>`:'';
+  el.innerHTML+=list.map(p=>`<div class="pack-line"><button data-do="select" data-pack="${p.id}" aria-pressed="${selections.has(p.id)}"><span class="emoji">${p.icon}</span><span class="pack-name">${clean(p.name)}<small>${p.words.length} words</small></span><i>${icon('check',16)}</i></button>${p.group==='My packs'?`<button class="editpack" aria-label="Edit ${clean(p.name)}" data-do="custom" data-pack="${p.id}">${icon('edit',20)}</button>`:''}</div>`).join('')||'<p>No matches. Try another category or make a new pack.</p>';
+  el.scrollTop=0;
+  updateChecks();
+}
+function updateChecks(){
+  sheet.querySelectorAll('[data-do=select]').forEach(b=>b.setAttribute('aria-pressed',selections.has(b.dataset.pack)));
+  const n=selections.size, w=allPacks().reduce((s,p)=>s+(selections.has(p.id)?p.words.length:0),0);
+  $('.pack-total').textContent=n===allPacks().length?'All categories · Tap one to start a mix':n?n+(n===1?' category':' categories')+' · '+count(w)+' words':'Choose at least one category';
+  $('[data-do=apply]').disabled=!n;
+}
+function selectPack(id){
+  if(selections.size===allPacks().length)selections=new Set([id]);
+  else if(selections.has(id))selections.delete(id);else selections.add(id);
+  updateChecks();
+}
+function apply(){
+  if(!selections.size)return;
+  prefs.selected=selections.size===allPacks().length?null:[...selections];saveOptions();closeSheet();screen('setup');
+}
+function customSheet(id){
+  editId=id||null;
+  const p=custom.find(a=>a.id===id);
+  openSheet('custom',p?'Edit pack':'New pack',`<div class="scroll custom">
+    <label>Category name<input id="title" type="text" maxlength="32" placeholder="Our inside jokes" value="${clean(p?.name||'')}"></label>
+    <label>Answers and hints<p>Add at least two lines. Put a comma between each answer and its one-word hint.</p>
+      <textarea id="pairs" autocomplete="off" rows="7" placeholder="Beach trip, Sunburn&#10;Grandma, Biscuits&#10;Family dog, Zoomies">${clean(p?.words.map(w=>w.join(', ')).join('\n')||'')}</textarea></label>
+    <p>Saved on this device. Everyone who plays here can use this pack.</p>
+    <div class="error" role="alert"></div>${p?'<button class="link danger" data-do="deletePack">Delete pack</button>':''}
+    </div>`,playBtn('savePack','Save & select','check'));
+}
+function savePack(){
+  const name=$('#title').value.trim(), entries=$('#pairs').value.split('\n'), seen=new Set(), words=[];
+  const fail=t=>{$('.error').textContent=t;$('.error').scrollIntoView({block:'nearest'})};
+  if(!norm(name))return fail('Give the category a name.');
+  if(allPacks().some(p=>p.id!==editId&&norm(p.name)===norm(name)))return fail('That category already exists.');
+  for(const [i,line] of entries.entries()){
+    if(!line.trim())continue;
+    const sep=line.lastIndexOf(','),w=line.slice(0,sep).trim(),h=line.slice(sep+1).trim();
+    if(sep<1||!norm(w)||w.length>50||!/^[\p{L}]{1,22}$/u.test(h))return fail(`Line ${i+1} needs an answer, a comma and one hint word. Keep answers under 51 characters.`);
+    if(norm(w).includes(norm(h))||norm(h).includes(norm(w)))return fail(`Choose a less obvious hint on line ${i+1}.`);
+    if(seen.has(norm(w)))return fail(`Line ${i+1} repeats an answer.`);
+    words.push([w,h]);seen.add(norm(w));
+  }
+  if(words.length<2)return fail('Add at least two different answers.');
+  const id=editId||'local-'+Date.now();
+  const next=[{id,icon:'✨',group:'My packs',name,words},...custom.filter(p=>p.id!==id)];
+  const saved=save('custom',next);
+  custom=next;selections=new Set([id]);apply();
+  if(!saved)notice('Storage unavailable. Your pack works until you close or reload the game.');
+}
+function deletePack(b){
+  if(b.dataset.confirm!=='yes'){b.textContent='Tap again to delete';b.dataset.confirm='yes';return}
+  const next=custom.filter(p=>p.id!==editId);
+  if(!save('custom',next)&&read('custom',[]).some(p=>p.id===editId)){$('.error').textContent='Couldn’t save changes.';return}
+  custom=next;selections.delete(editId);
+  if(prefs.selected)prefs.selected=prefs.selected.filter(id=>id!==editId);
+  if(!prefs.selected?.length)prefs.selected=null;
+  saveOptions();main.innerHTML=setup();categorySheet();
+}
+function cover(){
+  if(mode==='secret')screen('pass');
+}
+let protectedUntil=0;
+function handle(b){
+  const {do:action,key,delta,id,pack}=b.dataset;
+  if((action==='show'||action==='pass')&&performance.now()<protectedUntil)return;
+  if(action!=='sound')sound(action==='start'?'start':action==='reveal'?'win':'click');
+  switch(action){
+    case 'sound':prefs.sound=!prefs.sound;saveOptions();header();sound();break;
+    case 'help':cover();help();break;
+    case 'close':dismiss();break;
+    case 'step':change(key,+delta);break;
+    case 'hint':prefs.hints=!prefs.hints;saveOptions();b.setAttribute('aria-checked',prefs.hints);b.querySelector('i').innerHTML=prefs.hints?icon('check',16):'';break;
+    case 'names':names();break;
+    case 'saveNames':saveNames();break;
+    case 'clearNames':sheet.querySelectorAll('input').forEach(el=>el.value='');break;
+    case 'packs':categorySheet(true);break;
+    case 'filter':filter=b.textContent;sheet.querySelectorAll('[data-do=filter]').forEach(f=>f.setAttribute('aria-pressed',f===b));b.scrollIntoView({block:'nearest',inline:'nearest'});fillList();break;
+    case 'only':selections=new Set(filtered().map(p=>p.id));updateChecks();break;
+    case 'select':selectPack(pack);break;
+    case 'allPacks':selections=new Set(allPacks().map(p=>p.id));updateChecks();break;
+    case 'clearPacks':selections.clear();updateChecks();break;
+    case 'custom':customSheet(pack);break;
+    case 'savePack':savePack();break;
+    case 'deletePack':deletePack(b);break;
+    case 'apply':apply();break;
+    case 'start':begin();protectedUntil=performance.now()+400;break;
+    case 'show':screen('secret');protectedUntil=performance.now()+380;break;
+    case 'pass':
+      screen(++round.turn===prefs.size?'clues':'pass');
+      protectedUntil=performance.now()+520;break;
+    case 'again':round.order=shuffle(people(),[round.order]);round.votes=[];round.lap++;screen('clues');break;
+    case 'toVote':screen('vote');break;
+    case 'pick':pick(+id);break;
+    case 'reveal':if(round.votes.length===prefs.spies)screen('result');break;
+    case 'quit':
+      if(mode==='result'){screen('setup');return}
+      cover();openSheet('quit','Leave round?',`<div class="scroll"><p>You’ll return to game settings and lose this round.</p></div>`,playBtn('close','Keep playing','')+'<button class="link danger" data-do="home">Leave round</button>');break;
+    case 'home':closeSheet();screen('setup');break;
+  }
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button[data-do]');
+  if(b&&!b.disabled)handle(b);
+});
+sheet.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
+sheet.addEventListener('input',e=>{if(e.target.type==='search'){search=e.target.value;fillList()}});
+sheet.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&modal==='names'&&e.target.tagName==='INPUT'){
+    e.preventDefault();
+    const inputs=[...sheet.querySelectorAll('input')],next=inputs[inputs.indexOf(e.target)+1];
+    if(next)next.focus();else saveNames();
+  }
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)cover()});
+window.addEventListener('blur',cover);
+window.addEventListener('pagehide',cover);
+screen('setup');

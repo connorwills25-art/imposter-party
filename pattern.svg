@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 376" fill="none" stroke="#341185" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+<defs>
+<path id="s" d="M0-14Q2-2 11 0Q2 2 0 14Q-2 2-11 0Q-2-2 0-14Z"/>
+<path id="b" d="M4-19L-11 2H0L-4 19 12-4H1Z"/>
+<g id="q"><path d="M-12-6Q-12-18 1-18Q13-18 13-8Q13-1 6 2L5 6H-3V-1Q-2-4 3-6Q6-11 1-11Q-3-11-3-6Z"/><circle cy="15" cx="1" r="3.5"/></g>
+<path id="star" d="M0-16L5-6L17-5L8 4L10 15L0 10L-10 15L-8 4L-17-5L-5-6Z"/>
+<g id="mask"><path d="M-24-9Q-21-18 0-11Q20-18 24-9Q28 22 0 7Q-28 22-24-9Z"/><path d="M-14-3L-7 0M7 0L14-3"/></g>
+<g id="cards"><rect x="-10" y="-17" width="23" height="32" rx="4"/><path d="M-16-12L-21 13Q-21 16-16 17L0 20M0-7L5-1L0 5L-4-1Z"/></g>
+<g id="dots" fill="#341185" stroke="none"><circle r="3.5"/><circle r="2.4" cx="9" cy="-7"/></g>
+</defs>
+<g xmlns:xlink="http://www.w3.org/1999/xlink">
+<use xlink:href="#q" transform="translate(46 47) rotate(-24)"/>
+<use xlink:href="#b" transform="translate(190 36) rotate(15) scale(.8)"/>
+<use xlink:href="#mask" transform="translate(314 66) rotate(25)"/>
+<use xlink:href="#s" transform="translate(101 134) rotate(9)"/>
+<use xlink:href="#star" transform="translate(233 128) rotate(-21) scale(.83)"/>
+<use xlink:href="#cards" transform="translate(379 160) rotate(18)"/>
+<use xlink:href="#mask" transform="translate(39 216) rotate(-20) scale(.89)"/>
+<use xlink:href="#cards" transform="translate(165 216) rotate(-22)"/>
+<use xlink:href="#q" transform="translate(286 239) rotate(17)"/>
+<use xlink:href="#b" transform="translate(97 316) rotate(-17)"/>
+<use xlink:href="#s" transform="translate(222 323) rotate(-12)"/>
+<use xlink:href="#star" transform="translate(359 322) rotate(22)"/>
+<use xlink:href="#dots" x="109" y="44"/><use xlink:href="#dots" x="266" y="10"/><use xlink:href="#dots" x="392" y="83"/><use xlink:href="#dots" x="18" y="123"/><use xlink:href="#dots" x="182" y="108"/><use xlink:href="#dots" x="298" y="161"/><use xlink:href="#dots" x="221" y="213"/><use xlink:href="#dots" x="121" y="268"/><use xlink:href="#dots" x="400" y="253"/><use xlink:href="#dots" x="305" y="348"/><use xlink:href="#dots" x="22" y="340"/><use xlink:href="#dots" x="144" y="369"/>
+</g></svg>
