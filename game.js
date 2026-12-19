@@ -80,7 +80,7 @@ function begin(next=false){
   localMatch.num++;
   const deal=shuffle(people(),[round?.deal]);
   const order=shuffle(people(),[deal,round?.order]);
-  const spies=fairSpies(localMatch.players,prefs.spies);
+  const spies=drawSpies(people(),prefs.spies);
   saveLocalPoints();
   round={deal,order,spies,turn:0,lap:1,votes:[],voter:0,correct:[],counts:people().map(()=>0),...draw(selectedPacks())};
   screen('pass');
@@ -171,7 +171,7 @@ function vote(){
   return `${progress}<section class="panel round">${roundTitle(prefs,localMatch.num,round.lap)}
     <div class="poll-player">Pass to <b>${player(id)}</b></div>
     <h2>Who’s bluffing?</h2>
-    <p>Choose ${n===1?'one suspect':n+' suspects'} privately. You can still score if the group gets it wrong.</p>
+    <p>Choose ${n===1?'one suspect':n+' suspects'} privately. An accurate vote can earn you an extra point.</p>
     <div class="votes">${people().filter(i=>i!==id).map(i=>`<button data-do="pick" aria-pressed="false" data-id="${i}"><i>${icon('check',16)}</i><span>${player(i)}</span></button>`).join('')}</div>
     <b class="tally" aria-live="polite">0 of ${n} selected</b></section>
     ${playBtn('reveal','Lock in vote','lock','disabled')}`;
@@ -188,7 +188,7 @@ function pick(i){
 }
 function result(){
   const final=localMatch.num>=prefs.rounds;
-  return outcomeCard(roundTitle(prefs,localMatch.num,round.lap),round.result,localMatch.players)+
+  return outcomeCard(roundTitle(prefs,localMatch.num,round.lap),round.result,localMatch.players,'',final&&prefs.rounds>1)+
     (final?playBtn('start','Play again','repeat'):playBtn('next','Next game','play'))+
     secondary('home',final?'Game settings':'End match');
 }
@@ -207,12 +207,12 @@ function help(){
   const rule=(ico,label,text)=>`<div>${icon(ico,42)}<div><h3>${label}</h3><p>${text}</p></div></div>`;
   openSheet('help','How to play',`<div class="scroll instructions">
     ${rule('players','Choose how to play','Pass one phone between 3–20 friends, or host a room. Friends join with the QR, link or code. Keep the host tab open. Playing apart? The host can switch on Typed clues in the lobby.')}
-    ${rule('card','Read your card once','Players see the same secret word. Imposters get the category and, if enabled, one hint at the start. Keep your role until the vote. New games favour people who have been the imposter less often.')}
+    ${rule('card','Read your card once','Players see the same secret word. Imposters get the category and, if enabled, one hint at the start. Keep your role until the vote. Everyone has the same chance with each new word. You can be the imposter twice in a row.')}
     ${rule('chat','Take turns','Say your clue and tap Next, or type it and tap Send clue. Everyone in the room sees typed clues. Never give away the secret.')}
     ${rule('repeat','Vote or keep going','After everyone gives a clue, choose privately. A majority can start voting early. Otherwise, the same group goes again in a new order. The last round goes straight to voting.')}
     ${rule('vote','Catch the imposter','Everyone votes privately, including when you pass one phone around. Each imposter needs more than half the votes to be caught. If any escape, the imposters win.')}
     ${rule('spy','One last guess','If all imposters are caught, each gets one try at the secret. One correct answer wins it for the imposters. If they all miss or pass, the other players win.')}
-    ${rule('trophy','Keep score','Each winner earns 1 point. If the imposters escape the vote, anyone who picked all of them also gets 1. A correct final guess gives only the imposters points. Nobody earns more than 1 per game. Tap the trophy for totals.')}
+    ${rule('trophy','Keep score',scoringRules+' Tap the trophy for totals.')}
     </div>`,playBtn('close','Got it','check'))
 }
 function names(){
@@ -332,7 +332,7 @@ function handle(b){
     case 'resetScores':if(mode==='setup')resetPrompt('');break;
     case 'confirmReset':
       if(mode==='setup'&&modal==='resetScores'){
-        localMatch={num:0,players:currentTeam().map(p=>({...p,score:0,deals:0,lastSpy:false}))};
+        localMatch={num:0,players:currentTeam().map(p=>({...p,score:0}))};
         saveLocalPoints();closeSheet();notice('Points reset');
       }break;
     case 'close':dismiss();break;

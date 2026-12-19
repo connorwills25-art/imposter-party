@@ -1,32 +1,30 @@
 'use strict';
 
-// Keep role history on the host. A new arrival starts alongside the least-dealt player.
-function fairSpies(players, n) {
-  let base = Infinity;
-  for (const p of players) if (Number.isSafeInteger(p.deals)) base = Math.min(base, p.deals);
-  for (const p of players) if (!Number.isSafeInteger(p.deals)) p.deals = isFinite(base) ? base : 0;
-  // Shuffle first so equally experienced candidates have an equal chance.
-  const pool = shuffle(players).sort((a,b) => Number(!!a.lastSpy) - Number(!!b.lastSpy) || a.deals - b.deals);
-  const chosen = pool.slice(0,n);
-  // Occasionally allow a one-deal lead, so the last unseen role isn't a giveaway.
-  // Never substitute someone from the previous game or two ahead of the minimum.
-  const alternate = pool[n];
-  if (alternate && !alternate.lastSpy && alternate.deals === pool[0].deals + 1 && random(4) === 1) {
-    chosen[0] = alternate;
-  }
-  const selected = new Set(chosen.map(p => p.id));
-  for (const p of players) {
-    p.lastSpy = selected.has(p.id);
-    if (p.lastSpy) p.deals++;
-  }
-  return shuffle([...selected]);
+// Sample without replacement within a game. Each new word starts a fresh draw.
+function drawSpies(ids, n) {
+  return shuffle(ids).slice(0,n);
 }
 
-function scoringIds(ids, spies, reason, correct = []) {
+// The winning team scores one each. A successful last guess cancels vote credit.
+function scoringAwards(ids, spies, reason, correct = []) {
   const team = new Set(spies);
   const accurate = new Set(correct);
-  return ids.filter(id => reason === 'missed' ? !team.has(id) :
-    team.has(id) || (reason === 'escaped' && accurate.has(id)));
+  const awards = {};
+  for (const id of ids) {
+    const spy = team.has(id);
+    const won = spy ? reason !== 'missed' : reason === 'missed';
+    const spotted = !spy && reason !== 'correct' && accurate.has(id);
+    const points = Number(won) + Number(spotted);
+    if (points) awards[id] = points;
+  }
+  return awards;
+}
+
+function awardPoints(players, spies, reason, correct) {
+  const ids = players.map(p => p.id);
+  const awards = scoringAwards(ids,spies,reason,correct);
+  for (const p of players) p.score += awards[p.id] || 0;
+  return {awards, winners:ids.filter(id => awards[id])};
 }
 
 // Validate the text only. Testing it against the secret would give the role away.
@@ -93,7 +91,7 @@ function roomEngine(state, action, actor, options) {
     if (fresh) reset();
     state.num++;
     state.drawn = drawn;
-    state.spies = fairSpies(players, spies);
+    state.spies = drawSpies(ids, spies);
     state.ready = [];
     state.clues = [];
     state.correct = [];
@@ -139,12 +137,10 @@ function roomEngine(state, action, actor, options) {
   }
   function score(reason) {
     const win = reason === 'missed';
-    const winners = scoringIds(ids,state.spies,reason,state.correct);
-    const recipients = new Set(winners);
-    for (const p of players) if (recipients.has(p.id)) p.score++;
+    const points = awardPoints(players,state.spies,reason,state.correct);
     delete state.correct;
     state.result = {spies:state.spies.slice(), ...state.ballot, word:state.drawn.word,
-      win, counts:state.counts, reason, guesses:state.guesses, winners};
+      win, counts:state.counts, reason, guesses:state.guesses, ...points};
     return enter('result');
   }
   function resolve() {
@@ -173,11 +169,7 @@ function roomEngine(state, action, actor, options) {
   switch (action.type) {
     case 'resetScores':
       if (phase !== 'lobby') return false;
-      for (const p of players) {
-        p.score = 0;
-        p.deals = 0;
-        p.lastSpy = false;
-      }
+      for (const p of players) p.score = 0;
       return enter('lobby');
     case 'lobby':
       if (phase === 'lobby') return false;
@@ -272,7 +264,7 @@ function roomView(state, actor) {
     const result = state.result;
     view.result = {spies:result.spies.slice(), suspects:result.suspects.slice(), word,
       win:result.win, counts:{...result.counts}, reason:result.reason, majority:result.majority,
-      guesses:result.guesses.map(({id,text})=>({id,text})), winners:result.winners.slice()};
+      guesses:result.guesses.map(({id,text})=>({id,text})), winners:result.winners.slice(), awards:{...result.awards}};
   }
   return view;
 }

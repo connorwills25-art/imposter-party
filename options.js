@@ -35,9 +35,11 @@ function renderRules(){
   const el=$('.game-rules');
   const max=room?Math.max(1,Math.floor((room.state.players.length-1)/2)):maxSpies();
   draft.spies=Math.min(draft.spies,max);
+  const size=room?room.state.players.length:prefs.size;
+  const odds=size<3?'Need at least 3 players':draft.spies+' in '+size+' chance each game';
   const typing=editingRoom&&draft.typed;
   el.innerHTML=(editingRoom?switchControl('rTyped','Typed clues','Send clues to the whole room',typing,''):'')+ruleStep('laps','Rounds','One turn each, same word',1,30)+ruleStep('rounds','Games','New word and roles',1,30)+
-    ruleStep('spies','Imposters',room&&max===1?'Need 5 players for two':'Fewer than half',1,max)+
+    ruleStep('spies','Imposters',odds,1,max)+
     `<div class="timer-setting"><h3>Round timer</h3><p>Everyone shares the timer. It’s a reminder, so you can finish your turns.</p>
     <div class="time-picks">${[0,30,60,90,120,180].map(s=>`<button data-do="time" data-value="${s}" aria-pressed="${draft.seconds===s}">${s?s+'s':'Off'}</button>`).join('')}</div></div>`+
     switchControl('rHints','Imposter hint','One word at the start only',draft.hints,'')+
@@ -130,14 +132,18 @@ function tickClock(){
   }
 }
 // One list of totals throughout the session, with the latest winners marked.
-function scoreboard(players,awarded=[],spotters=[]){ 
+const scoringRules='Everyone on the winning side gets 1 point. Pick every imposter to get 2 points total if the players win, or 1 if the imposters escape. A correct final guess gives only the imposters 1 point each.';
+function scoreboard(players,awards={},spotters=[],final=false){
   const sorted=players.slice().sort((a,b)=>b.score-a.score);
   const best=sorted[0]?.score||0;
+  const leaders=sorted.filter(p=>p.score===best);
+  const result=final&&best?(leaders.length===1?clean(leaders[0].name)+' wins the match!':leaders.length+' players tied for first'):'';
   return `<div class="scoreboard">
     <h3>Point tally</h3>
+    ${result?`<div class="match-winner">${result}</div>`: ''}
     <div class="score-scroll">${sorted.map(p=>`<div>
       <span class="score-name">${best&&p.score===best?icon('trophy',24):''}${clean(p.name)}${room&&room.me===p.id?' (you)':''}</span>
-      ${awarded.includes(p.id)?`<span class="earned">${spotters.includes(p.id)?'Spotted it ':''}+1</span>`:''}
+      ${awards[p.id]?`<span class="earned">${spotters.includes(p.id)?'Spotted it ':''}+${awards[p.id]}</span>`:''}
       <b>${p.score} ${p.score===1?'pt':'pts'}</b></div>`).join('')}</div></div>`;
 }
 function scoreSheet(){
@@ -147,10 +153,16 @@ function scoreSheet(){
   const canReset=room?room.hosting&&room.view.phase==='lobby':mode==='setup';
   const help=room?'Scores stay with this room. The host can reset them in the lobby.':'Scores stay in this tab. You can reset them from the setup screen.';
   const reset=canReset&&players.some(p=>p.score)?`<button data-do="${room?'net-':''}resetScores" class="link danger">Reset points</button>`:'';
-  openSheet('points','Scores',`<div class="scroll points-body">${scoreboard(players)}<p><b>1 point maximum per game.</b> Everyone on the winning side scores. If the group votes wrong, you can still score by finding every imposter. A correct final guess gives only the imposters points.</p><p>${help}</p></div>`,playBtn('close','Done','check')+reset);
+  openSheet('points','Scores',`<div class="scroll points-body">${scoreboard(players)}
+    <div class="score-rules">
+      <div>Win the game <b>+1</b></div>
+      <div>Spot every imposter <b>+1</b></div>
+    </div>
+    <p>Get both for 2 points. You keep your vote point if the imposters escape. If they guess the word, only they score.</p>
+    <p>${help}</p></div>`,playBtn('close','Done','check')+reset);
 }
 function resetPrompt(prefix){
-  openSheet('resetScores','Reset all points?','<div class="scroll"><p>Points and the imposter draw history will reset. You keep your players and settings.</p></div>',
+  openSheet('resetScores','Reset all points?','<div class="scroll"><p>Everyone starts again at zero. You keep your players and settings.</p></div>',
     playBtn('close','Keep points','')+`<button class="link danger" data-do="${prefix}confirmReset">Reset points</button>`);
 }
 function guessForm(label,person,prefix,category,multi){
@@ -179,14 +191,14 @@ function confirmPass(prefix,offline=false){
     playBtn('close',offline?'Wait for them':'Keep guessing','')+
     `<button class="link danger" data-do="${prefix}${offline?'confirmSkip':'confirmPass'}">${offline?'Skip guess':'Give up guess'}</button>`);
 }
-function outcomeCard(label,a,players,extra=''){
+function outcomeCard(label,a,players,extra='',final=false){
   const name=id=>clean(players.find(p=>p.id===id)?.name||'Player');
   const multi=a.spies.length>1;
   const title=a.win?'Players win!':multi?'Imposters win!':'Imposter wins!';
   const outcome=a.reason==='correct'?'Correct guess!':a.reason==='missed'?(multi?'No correct guesses.':'The guess missed.'):
     a.majority?(multi?'The group missed an imposter.':'The group picked the wrong player.'):'No majority. '+(multi?'The imposters escaped.':'The imposter escaped.');
-  const spotters=a.reason==='escaped'?a.winners.filter(id=>!a.spies.includes(id)):[];
-  const awards=a.win?'Each regular player earns 1 point.':spotters.length?'Imposters and players who spotted them earn 1 point each.':multi?'Each imposter earns 1 point.':'The imposter earns 1 point.';
+  const spotters=a.winners.filter(id=>!a.spies.includes(id)&&(a.reason==='escaped'||a.awards[id]===2));
+  const awards=a.win?(spotters.length?'Players get 1 point each, plus 1 for a correct vote.':'Each regular player earns 1 point.'):spotters.length?'Each imposter and anyone who spotted them gets 1 point.':multi?'Each imposter earns 1 point.':'The imposter earns 1 point.';
   const votes=a.suspects.length?a.suspects.map(name).join(', '):'No majority';
   return `<section class="panel round result-card">${label}${icon(a.win?'trophy':'spy',52)}
     <h2>${title}</h2><p class="verdict">${outcome} ${awards}</p>
@@ -195,7 +207,7 @@ function outcomeCard(label,a,players,extra=''){
     <div class="summary"><div>Secret word<b>${clean(a.word)}</b></div>
       ${a.guesses.map(g=>`<div><span>${multi?name(g.id)+'’s guess':'Final guess'}</span><b>${clean(g.text)||'Passed'}</b></div>`).join('')}
       <div>Group vote<b>${votes}</b></div>
-    </div>${scoreboard(players,a.winners,spotters)}${extra}</section>`;
+    </div>${scoreboard(players,a.awards,spotters,final)}${extra}</section>`;
 }
 function setLocalClues(){
   round.turn=0;
@@ -225,7 +237,7 @@ function currentTeam(){
   return people().map(id=>{
     const name=prefs.names[id]||'Player '+(id+1);
     const prior=roster.get(name);
-    return {id,name,score:prior?.score||0,deals:prior?.deals,lastSpy:!!prior?.lastSpy};
+    return {id,name,score:prior?.score||0};
   });
 }
 function saveLocalPoints(){
@@ -268,10 +280,9 @@ function localGuess(value){
 function localFinish(reason){
   if(round.scored)return;
   const win=reason==='missed';
-  const winners=scoringIds(people(),round.spies,reason,round.correct);
+  const points=awardPoints(localMatch.players,round.spies,reason,round.correct);
   round.scored=true;
-  round.result={...round.ballot,reason,win,winners,guesses:round.guesses,word:round.word,spies:round.spies};
-  for(const i of winners)localMatch.players[i].score++;
+  round.result={...round.ballot,reason,win,...points,guesses:round.guesses,word:round.word,spies:round.spies};
   saveLocalPoints();
   sound('win');
   screen('result');

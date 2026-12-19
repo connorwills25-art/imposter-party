@@ -1,5 +1,5 @@
 'use strict';
-const liveGameURL='https://connorwills25-art.github.io/imposter-party/?v=5';
+const liveGameURL='https://connorwills25-art.github.io/imposter-party/?v=6';
 const codeFormat=c=>c.slice(0,4)+' '+c.slice(4);
 const codeClean=c=>String(c||'').toUpperCase().replace(/[\s-]/g,'');
 const codeValid=c=>/^[A-HJ-NP-Z2-9]{8}$/.test(c);
@@ -19,10 +19,10 @@ function roomForm(){
     </section>${playBtn('net-connect',hosting?'Create room':'Join game',hosting?'plus':'play')}`;
 }
 function sessionData(){
-  try{return JSON.parse(sessionStorage.getItem('imp.live5'))}catch{return null}
+  try{return JSON.parse(sessionStorage.getItem('imp.live6'))}catch{return null}
 }
 function remember(r){
-  try{sessionStorage.setItem('imp.live5',JSON.stringify({code:r.code,hosting:r.hosting,name:r.name,key:r.identity.key,
+  try{sessionStorage.setItem('imp.live6',JSON.stringify({code:r.code,hosting:r.hosting,name:r.name,key:r.identity.key,
     state:r.hosting?r.state:null,serial:r.serial,revision:r.rev,at:Date.now()}))}catch{}
 }
 function initJoin(){
@@ -228,7 +228,7 @@ function endRoom(send=true){
     setTimeout(()=>r.wire.close(),500+35*(r.state?.players.length||1));
   }else r.wire?.close();
   room=null;
-  try{sessionStorage.removeItem('imp.live5')}catch{}
+  try{sessionStorage.removeItem('imp.live6')}catch{}
   clearRoomURL();closeSheet();homeMode=r.hosting?'host':'join';inviteCode=r.hosting?'':r.code;screen('setup');
 }
 function roster(v){
@@ -359,7 +359,7 @@ function voteUI(r,v){
   const ids=v.players.filter(p=>p.id!==r.me).map(p=>p.id);
   return `<section class="panel round">${roundLabel(v)}
     <h2>Who’s bluffing?</h2>
-    <p>Pick ${n} ${n===1?'suspect':'suspects'} privately. A catch needs more than half the votes. You can still score if the group gets it wrong.</p>
+    <p>Pick ${n} ${n===1?'suspect':'suspects'} privately. A catch needs more than half the votes. An accurate vote can earn you an extra point.</p>
     <div class="votes">${ids.map(id=>`<button data-do="net-pick" data-pid="${id}" aria-pressed="${r.picks.includes(id)}"><i>${icon('check',16)}</i><span>${nameOf(v,id)}</span></button>`).join('')}</div>
     <b class="tally" aria-live="polite">${r.picks.length} of ${n} selected</b>
     </section>${playBtn('net-vote','Lock in vote','check',r.picks.length===n?'':'disabled')}`;
@@ -380,7 +380,7 @@ function guessUI(r,v){
 }
 function resultsUI(r,v){
   const final=v.num>=v.settings.rounds,canGo=v.players.every(p=>p.online);
-  return outcomeCard(roundLabel(v),v.result,v.players,offlineNote(v)+(r.hosting?'':'<p class="fine">Waiting for the host.</p>'))+
+  return outcomeCard(roundLabel(v),v.result,v.players,offlineNote(v)+(r.hosting?'':'<p class="fine">Waiting for the host.</p>'),final&&v.settings.rounds>1)+
     (r.hosting?playBtn(final?'net-rematch':'net-next',final?'Play again':'Next game',final?'repeat':'play',canGo?'':'disabled')+secondary('net-lobby','Back to lobby'):'');
 }
 function paintRoom(focus=false){
