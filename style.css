@@ -283,7 +283,6 @@ dialog::backdrop{background:#211047a6;backdrop-filter:blur(3px)}
 .countdown{font:1.22rem var(--round);color:var(--violet);margin:14px auto 0}
 .expired{color:#ac273e}
 .scoreboard{margin-top:18px;border-radius:16px;background:#eee7ff;padding:15px}
-.scoreboard .champion{color:var(--violet);font-weight:bold}
 .score-scroll{max-height:25svh;overflow:auto;padding-inline:4px}
 .score-scroll>div{display:flex;justify-content:space-between;gap:16px;padding:8px 0 4px;text-align:left}
 .score-scroll b{font-family:var(--round)}
@@ -389,4 +388,50 @@ dialog::backdrop{background:#211047a6;backdrop-filter:blur(3px)}
 @media(max-height:600px){
  .speaker-card .turn-art,.choice .poll-card .kicker+svg{display:none}
  .speaker-card .kicker{margin-bottom:10px}
+}
+
+/* Scores and final guesses */
+.tools{display:flex;align-items:center;gap:8px}
+header:has(.mini) .rules b{display:none}
+header:has(.mini) .rules{padding:0}
+header:has(.mini) .mini{left:calc(50% - 26px)}
+.lobby-reset{margin:6px auto -5px}
+.member small{white-space:nowrap}
+.member b{min-width:0;overflow-wrap:anywhere}
+.guess-card label{display:block;margin:18px 0 7px;text-align:left;font-weight:700}
+.guess-card .guesser{color:var(--violet);font-weight:700}
+.guess-card .category{margin:14px auto 0;color:var(--ink)}
+.guess-card>svg{margin:14px auto 0}
+#guessWord{display:block;width:100%;min-height:54px;background:#fff;border:2.5px solid var(--ink);border-radius:15px;padding:12px 14px;box-shadow:inset 0 3px #e9e3f7;font-size:1.1rem}
+#guessWord:focus{outline:3px solid #ad8dff;outline-offset:1px}
+#guessError:not(:empty){font-size:.92rem;text-align:left;margin-top:10px}
+.result-card .reveal{margin:14px 0;padding:12px 10px}
+.result-card .summary>div{padding-block:9px}
+.result-card .verdict{font-size:1rem;line-height:1.32;margin:0 auto 10px;text-wrap:balance}
+.scoreboard{margin-top:12px;padding:13px 12px 10px}
+.scoreboard h3{margin-bottom:5px;text-align:center}
+.score-scroll>div{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-height:39px;padding:6px 0}
+.score-scroll>div+div{border-top:1px solid #d3c4ed}
+.score-name{margin-right:auto;font-weight:700;min-width:0;overflow-wrap:anywhere}
+.score-name svg{margin-right:5px;vertical-align:middle}
+.score-scroll b{flex:none;color:var(--violet);font-size:1.12rem;min-width:50px;text-align:right}
+.earned{border-radius:12px;line-height:1;background:#70ebb4;color:#153524;font:1rem var(--round);padding:4px 8px}
+.points-body .scoreboard{margin-top:0}
+.points-body .score-scroll{max-height:48svh}
+.points-body p{margin:14px 4px 2px;color:var(--grey);text-align:center;font-size:.94rem}
+@media(max-width:346px){
+ header:has(.mini) .mini{width:84px}
+ .scoreboard{padding-inline:7px}
+ .points-body .score-scroll{padding-inline:1px}
+}
+@media(max-height:740px){
+ .result-card{padding-block:15px}
+ .result-card .kicker+svg,.room .result-card .kicker+svg{width:39px;height:39px;margin:6px auto 0}
+ .result-card h2{margin-block:4px 8px}
+ .result-card .reveal{margin-block:10px;padding-block:9px}
+ .result-card .reveal strong{font-size:1.3rem;margin-top:5px}
+ .result-card .summary>div{padding-block:7px}
+ .result-card .scoreboard{margin-top:7px;padding-block:8px}
+ .result-card .score-scroll>div{min-height:32px;padding-block:3px}
+ .guess-card .kicker+svg,.room .guess-card .kicker+svg{margin:8px auto 0;width:46px;height:46px}
 }

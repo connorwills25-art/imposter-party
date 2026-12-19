@@ -12,7 +12,7 @@ const PartyWire=(()=>{
   };
   const decode=s=>Uint8Array.from(atob(s),ch=>ch.charCodeAt(0));
   async function identify(pub){
-    const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',ascii.encode('imposter/v3/'+pub)));
+    const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',ascii.encode('imposter/v4/'+pub)));
     return Array.from(bytes.subarray(0,8),n=>letters[n&31]).join('');
   }
   async function create(saved){
@@ -25,7 +25,7 @@ const PartyWire=(()=>{
     let ws=null,stop=false,tries=0,attempt=0,lastSent=0,lastHost=0,lastAdvert=0,server='',linked=false,queueTimer,checkTimer;
     let lastSeen=0,retryAt=0,work=Promise.resolve(),out=Promise.resolve();
     const keys=new Map(),routes=new Map(),pending=new Map(),seen=new Set();
-    const aad=ascii.encode('imposter/3/'+code);
+    const aad=ascii.encode('imposter/4/'+code);
     async function secret(peer){
       if(!keys.has(peer)){
         if(!/^[\w-]{43}\.[\w-]{43}$/.test(peer))throw Error('Invalid peer');
@@ -110,7 +110,7 @@ const PartyWire=(()=>{
       if(stop||ws)return;
       attempt=Date.now();
       let socket;
-      try{socket=ws=new WebSocket('wss://itty.ws/c/imp-party3-'+code+'?announce=1')}
+      try{socket=ws=new WebSocket('wss://itty.ws/c/imp-party4-'+code+'?announce=1')}
       catch{disconnect();return}
       socket.onopen=()=>{
         if(socket!==ws)return;

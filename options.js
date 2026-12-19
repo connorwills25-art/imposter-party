@@ -126,12 +126,72 @@ function tickClock(){
     if(end<=Date.now()){el.classList.add('expired');sound('start')}
   }
 }
-function scoreboard(players,final){
+// One list of totals throughout the session, with the latest winners marked.
+function scoreboard(players,awarded=[]){
   const sorted=players.slice().sort((a,b)=>b.score-a.score);
-  const winners=sorted.filter(p=>p.score===sorted[0].score);
-  return `<div class="scoreboard"><h3>${final?'Final scores':'Scores'}</h3>
-    ${final?`<p class="champion">${winners.length===players.length?'Everyone tied!':winners.map(p=>clean(p.name)).join(' & ')+(winners.length>1?' tie for first!':' wins the match!')}</p>`:''}
-    <div class="score-scroll">${sorted.map((p,i)=>`<div><span>${i===0||p.score===sorted[0].score?'🏆 ':''}${clean(p.name)}</span><b>${p.score}</b></div>`).join('')}</div></div>`;
+  const best=sorted[0]?.score||0;
+  return `<div class="scoreboard">
+    <h3>Point tally</h3>
+    <div class="score-scroll">${sorted.map(p=>`<div>
+      <span class="score-name">${best&&p.score===best?icon('trophy',24):''}${clean(p.name)}${room&&room.me===p.id?' (you)':''}</span>
+      ${awarded.includes(p.id)?'<span class="earned">+1</span>':''}
+      <b>${p.score} ${p.score===1?'pt':'pts'}</b></div>`).join('')}</div></div>`;
+}
+function scoreSheet(){
+  cover();
+  const players=room?room.view?.players:currentTeam();
+  if(!players)return;
+  const canReset=room?room.hosting&&room.view.phase==='lobby':mode==='setup';
+  const help=room?'Scores stay with this room. The host can reset them in the lobby.':'Scores stay in this tab. You can reset them from the setup screen.';
+  const reset=canReset&&players.some(p=>p.score)?`<button data-do="${room?'net-':''}resetScores" class="link danger">Reset points</button>`:'';
+  openSheet('points','Scores',`<div class="scroll points-body">${scoreboard(players)}<p>${help}</p></div>`,playBtn('close','Done','check')+reset);
+}
+function resetPrompt(prefix){
+  openSheet('resetScores','Reset all points?','<div class="scroll"><p>Everyone’s tally will go back to zero. You’ll keep your players and game settings.</p></div>',
+    playBtn('close','Keep points','')+`<button class="link danger" data-do="${prefix}confirmReset">Reset points</button>`);
+}
+function guessForm(label,person,prefix,category,multi){
+  return `<section class="panel round guess-card">${label}${icon('spy',60)}
+    <h2>Last chance!</h2>
+    <p class="guesser">${prefix?'You were caught.':'Pass the phone to <b>'+person+'</b>.'}</p>
+    <p>Guess the secret word to ${multi?'win a point for each imposter':'steal the point'}. You get one try.</p>
+    <div class="category">${clean(category)}</div>
+    <label for="guessWord">Your guess</label>
+    <input type="text" id="guessWord" autocomplete="off" autocapitalize="none" autocorrect="off" maxlength="80" spellcheck="false" placeholder="Type the word or phrase" enterkeyhint="done" aria-describedby="guessError">
+    <div id="guessError" role="alert" class="error"></div>
+    </section>${playBtn(prefix+'guess','Lock in guess','check')}${secondary(prefix+'passGuess','I don’t know')}`;
+}
+function readGuess(){
+  const el=$('#guessWord');
+  const value=el?.value.trim()||'';
+  if(value.length>80||!guessKey(value)){
+    $('#guessError').textContent='Enter a guess or choose “I don’t know”.';
+    el?.focus();return '';
+  }
+  return value;
+}
+function confirmPass(prefix,offline=false){
+  openSheet('passGuess',offline?'Skip this guess?':'Give up your guess?',
+    `<div class="scroll"><p>${offline?'This imposter is offline. Skipping':'Giving up'} counts as a missed guess.</p></div>`,
+    playBtn('close',offline?'Wait for them':'Keep guessing','')+
+    `<button class="link danger" data-do="${prefix}${offline?'confirmSkip':'confirmPass'}">${offline?'Skip guess':'Give up guess'}</button>`);
+}
+function outcomeCard(label,a,players,extra=''){
+  const name=id=>clean(players.find(p=>p.id===id)?.name||'Player');
+  const multi=a.spies.length>1;
+  const title=a.win?'Players win!':multi?'Imposters win!':'Imposter wins!';
+  const outcome=a.reason==='correct'?'Correct guess!':a.reason==='missed'?(multi?'No correct guesses.':'The guess missed.'):
+    a.majority?(multi?'The group missed an imposter.':'The group picked the wrong player.'):'No majority. '+(multi?'The imposters escaped.':'The imposter escaped.');
+  const awards=a.win?'Each player earns 1 point.':multi?'Each imposter earns 1 point.':'The imposter earns 1 point.';
+  const votes=a.suspects.length?a.suspects.map(name).join(', '):'No majority';
+  return `<section class="panel round result-card">${label}${icon(a.win?'trophy':'spy',52)}
+    <h2>${title}</h2><p class="verdict">${outcome} ${awards}</p>
+    <div class="reveal"><div class="kicker">${multi?'The imposters':'The imposter'}</div>
+      <strong>${a.spies.map(name).join(', ')}</strong></div>
+    <div class="summary"><div>Secret word<b>${clean(a.word)}</b></div>
+      ${a.guesses.map(g=>`<div><span>${multi?name(g.id)+'’s guess':'Final guess'}</span><b>${clean(g.text)||'Passed'}</b></div>`).join('')}
+      <div>Group vote<b>${votes}</b></div>
+    </div>${scoreboard(players,a.winners)}${extra}</section>`;
 }
 function setLocalClues(){
   round.turn=0;
@@ -156,9 +216,52 @@ function localPoll(voteNow){
   if(round.voteNow*2>prefs.size)return screen('vote');
   round.order=shuffle(people(),[round.order]);round.lap++;setLocalClues();
 }
-function localFinish(){
+function currentTeam(){
+  const scores=new Map((localMatch?.players||[]).map(p=>[p.name,p.score]));
+  return people().map(id=>{
+    const name=prefs.names[id]||'Player '+(id+1);
+    return {id,name,score:scores.get(name)||0};
+  });
+}
+function saveLocalPoints(){
+  try{sessionStorage.setItem('imp.tally',JSON.stringify(localMatch.players))}catch{}
+}
+function loadLocalPoints(){
+  try{
+    const players=JSON.parse(sessionStorage.getItem('imp.tally'));
+    if(Array.isArray(players)&&players.every(p=>typeof p.name==='string'&&Number.isSafeInteger(p.score)&&p.score>=0)){
+      localMatch={num:0,players};
+    }
+  }catch{}
+}
+function localDecision(majority){
+  if(mode!=='vote'||round.scored)return;
+  const suspects=majority?round.votes.slice():[];
+  round.ballot={suspects,majority};
+  round.guesses=[];
+  if(majority&&round.spies.every(id=>suspects.includes(id)))screen('guess');
+  else localFinish('escaped');
+}
+function guess(){
+  const id=round.spies[round.guesses.length];
+  return guessForm(roundTitle(prefs,localMatch.num,round.lap),player(id),'',round.emoji+' '+round.cat,round.spies.length>1);
+}
+function localGuess(value){
+  if(mode!=='guess'||round.scored)return;
+  const id=round.spies[round.guesses.length];
+  round.guesses.push({id,text:value});
+  if(value&&guessKey(value)===guessKey(round.word))return localFinish('correct');
+  if(round.guesses.length===round.spies.length)return localFinish('missed');
+  screen('guess');
+}
+function localFinish(reason){
   if(round.scored)return;
-  const win=round.spies.every(i=>round.votes.includes(i));round.scored=true;
-  localMatch.players.forEach((p,i)=>{if(win!==round.spies.includes(i))p.score++});
+  const win=reason==='missed';
+  const winners=people().filter(i=>win!==round.spies.includes(i));
+  round.scored=true;
+  round.result={...round.ballot,reason,win,winners,guesses:round.guesses,word:round.word,spies:round.spies};
+  for(const i of winners)localMatch.players[i].score++;
+  saveLocalPoints();
+  sound('win');
   screen('result');
 }

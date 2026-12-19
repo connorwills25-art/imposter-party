@@ -76,7 +76,7 @@ function draw(pool){
   return {word,hint,cat:choice.pack.name,emoji:choice.pack.icon};
 }
 function begin(next=false){
-  if(!next)localMatch={num:0,players:people().map(i=>({name:prefs.names[i]||'Player '+(i+1),score:0}))};
+  if(!next)localMatch={num:0,players:currentTeam()};
   localMatch.num++;
   const deal=shuffle(people(),[round?.deal]);
   const order=shuffle(people(),[deal,round?.order]);
@@ -88,12 +88,14 @@ function header(){
   const playing=mode!=='setup';
   nav.innerHTML=`<button data-do="${playing?'quit':'sound'}" aria-label="${playing?'Leave round':prefs.sound?'Mute sound':'Enable sound'}" class="tool">${icon(playing?'x':prefs.sound?'sound':'mute',23)}</button>
     ${playing?'<img class="mini" src="logo.svg" alt="Imposter">':''}
-    <button class="tool rules" data-do="help" aria-label="How to play"><span>${icon('help',22)}</span><b>How to play</b></button>`;
+    <div class="tools">
+      ${playing||homeMode==='local'?`<button class="tool" data-do="points" aria-label="Point tally">${icon('trophy',27)}</button>`:''}
+      <button class="tool rules" data-do="help" aria-label="How to play"><span>${icon('help',22)}</span><b>How to play</b></button></div>`;
 }
 function screen(next){
   mode=next;
   header();
-  const render={setup,pass,secret,clues,choice,vote,result}[mode];
+  const render={setup,pass,secret,clues,choice,vote,guess,result}[mode];
   main.className=mode;
   main.innerHTML=render();
   main.focus({preventScroll:true});
@@ -165,10 +167,10 @@ function choice(){
 function vote(){
   const n=prefs.spies;
   return `<section class="panel round">${roundTitle(prefs,localMatch.num,round.lap)}<h2>Who’s bluffing?</h2>
-    <p>Point at the same time. Select the ${n===1?'person':n+' people'} with the most votes. If tied, vote again between the tied players.</p>
+    <p>Point together. Choose ${n===1?'the suspect':'the '+n+' suspects'} backed by more than half the group. ${n===1?'If nobody has a majority':'If there aren’t enough majority picks'}, the ${n===1?'imposter escapes':'imposters escape'}.</p>
     <div class="votes">${people().map(i=>`<button data-do="pick" aria-pressed="false" data-id="${i}"><i>${icon('check',16)}</i><span>${player(i)}</span></button>`).join('')}</div>
     <b class="tally" aria-live="polite">0 of ${n} selected</b></section>
-    ${playBtn('reveal','Reveal results','eye','disabled')}`;
+    ${playBtn('reveal','Confirm vote','check','disabled')}${secondary('noMajority','No majority')}`;
 }
 function pick(i){
   const v=round.votes;
@@ -182,16 +184,9 @@ function pick(i){
 }
 function result(){
   const final=localMatch.num>=prefs.rounds;
-  const hits=round.spies.filter(i=>round.votes.includes(i)).length, win=hits===prefs.spies;
-  return `<section class="panel round result-card">
-    ${roundTitle(prefs,localMatch.num,round.lap)}${icon(win?'trophy':'spy',54)}
-    <h2>${win?'Players win!':prefs.spies===1?'Imposter wins!':'Imposters win!'}</h2>
-    <p>${prefs.spies===1?(win?'You caught the imposter.':'The imposter got away!'):'You caught '+hits+' of '+prefs.spies+' imposters.'}</p>
-    <div class="reveal"><div class="kicker">${prefs.spies===1?'The imposter':'The imposters'}</div>
-    <strong>${round.spies.map(player).join(', ')}</strong></div>
-    <div class="summary"><div>Secret word<b>${clean(round.word)}</b></div>
-    <div>Group vote<b>${round.votes.map(player).join(', ')}</b></div></div>
-    ${scoreboard(localMatch.players,final)}</section>${final?playBtn('start','Play again','repeat'):playBtn('next','Next game','play')}${secondary('home',final?'Game settings':'End match')}`;
+  return outcomeCard(roundTitle(prefs,localMatch.num,round.lap),round.result,localMatch.players)+
+    (final?playBtn('start','Play again','repeat'):playBtn('next','Next game','play'))+
+    secondary('home',final?'Game settings':'End match');
 }
 
 // Secondary screens share a native modal so focus stays within the active controls.
@@ -211,7 +206,9 @@ function help(){
     ${rule('card','Read your card once','Players see the same secret word. Imposters get the category and, if enabled, one hint at the start. Keep your role for the whole game.')}
     ${rule('chat','Take turns','When your name comes up, say one clue out loud and tap Next. Never say the secret. Twist cards change the rules for everyone each round.')}
     ${rule('repeat','Vote or keep going','After everyone speaks, choose privately. A majority can start voting early. Otherwise, the same group goes again in a new order. The last round goes straight to voting.')}
-    ${rule('vote','Catch the imposter','In a room, vote on your phone. On one phone, point together and select the top suspects. Catch every imposter or the imposters win. Winners get one point. Each new game deals new cards.')}
+    ${rule('vote','Catch the imposter','In a room, vote privately. On one phone, point together and enter the result. Each imposter needs more than half the votes to be caught. If any escape, the imposters win.')}
+    ${rule('spy','One last guess','If all imposters are caught, each gets one try at the secret. One correct answer wins it for the imposters. If they all miss or pass, the other players win.')}
+    ${rule('trophy','Keep score','Each person on the winning side gets one point per game. Tap the trophy to see the tally. Play again keeps the points. Reset in the lobby or on the one-phone setup screen.')}
     </div>`,playBtn('close','Got it','check'))
 }
 function names(){
@@ -320,13 +317,20 @@ let protectedUntil=0;
 function handle(b){
   const {do:action,key,delta,id,pack}=b.dataset;
   if((action==='show'||action==='pass')&&performance.now()<protectedUntil)return;
-  if(action!=='sound')sound(action==='start'?'start':action==='reveal'?'win':'click');
+  if(action!=='sound')sound(action==='start'?'start':'click');
   if(['rules','tab','twists','ruleStep','time','rHints','rTwists','resetRules','rulesDone'].includes(action))return handleRules(b);
   if(action.startsWith('net-'))return roomAction(b);
   if(room&&action==='quit'){cover();return askLeave()}
   switch(action){
     case 'sound':prefs.sound=!prefs.sound;saveOptions();header();sound();break;
     case 'help':cover();help();break;
+    case 'points':scoreSheet();break;
+    case 'resetScores':if(mode==='setup')resetPrompt('');break;
+    case 'confirmReset':
+      if(mode==='setup'&&modal==='resetScores'){
+        localMatch={num:0,players:currentTeam().map(p=>({...p,score:0}))};
+        saveLocalPoints();closeSheet();notice('Points reset');
+      }break;
     case 'close':dismiss();break;
     case 'step':change(key,+delta);break;
     case 'hint':prefs.hints=!prefs.hints;saveOptions();b.setAttribute('aria-checked',prefs.hints);b.querySelector('i').innerHTML=prefs.hints?icon('check',16):'';break;
@@ -352,14 +356,31 @@ function handle(b){
     case 'advance':localAdvance();break;
     case 'pollVote':case 'pollMore':localPoll(action==='pollVote');break;
     case 'pick':pick(+id);break;
-    case 'reveal':if(round.votes.length===prefs.spies)localFinish();break;
+    case 'reveal':if(round.votes.length===prefs.spies)localDecision(true);break;
+    case 'noMajority':
+      if(mode==='vote')openSheet('noMajority','No majority?','<div class="scroll"><p>The imposter side will win this game.</p></div>',
+        playBtn('close','Back to vote','')+'<button class="link danger" data-do="escape">Confirm no majority</button>');break;
+    case 'escape':if(modal==='noMajority'){closeSheet();localDecision(false)}break;
+    case 'guess':{
+      const value=readGuess();
+      if(value)localGuess(value);
+      break;
+    }
+    case 'passGuess':confirmPass('');break;
+    case 'confirmPass':if(modal==='passGuess'){closeSheet();localGuess('')}break;
     case 'quit':
       if(mode==='result'){handle({dataset:{do:'home'}});return}
-      cover();openSheet('quit','Leave round?',`<div class="scroll"><p>You’ll return to game settings and reset the match scores.</p></div>`,playBtn('close','Keep playing','')+'<button class="link danger" data-do="home">Leave round</button>');break;
-    case 'home':if(mode==='result'&&localMatch.num<prefs.rounds){openSheet('end','End match?','<div class="scroll"><p>Your scores will reset.</p></div>',playBtn('close','Keep playing','')+'<button class="link danger" data-do="end">End match</button>');break}
+      cover();openSheet('quit','Leave round?',`<div class="scroll"><p>You’ll lose this unfinished game. Your points will stay in this tab.</p></div>`,playBtn('close','Keep playing','')+'<button class="link danger" data-do="home">Leave round</button>');break;
+    case 'home':if(mode==='result'&&localMatch.num<prefs.rounds){openSheet('end','End match?','<div class="scroll"><p>Your points will carry over.</p></div>',playBtn('close','Keep playing','')+'<button class="link danger" data-do="end">End match</button>');break}
     case 'end':closeSheet();screen('setup');break;
   }
 }
+document.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.isComposing&&e.target?.id==='guessWord'&&!e.repeat){
+    e.preventDefault();
+    if(!modal)main.querySelector('[data-do="guess"],[data-do="net-guess"]')?.click();
+  }
+});
 document.addEventListener('click',e=>{
   const b=e.target.closest('button[data-do]');
   if(!b||b.disabled)return;
@@ -381,6 +402,7 @@ sheet.addEventListener('keydown',e=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cover()});
 window.addEventListener('blur',cover);
 window.addEventListener('pagehide',cover);
+loadLocalPoints();
 if(typeof location!=='undefined'){
   setInterval(tickClock,250);
   initJoin();

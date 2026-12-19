@@ -1,12 +1,27 @@
 'use strict';
 
+// A strict majority is required for every suspect.
+function guessKey(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+}
+
+function resolveBallots(ids, counts, ballots, n) {
+  if (!Number.isSafeInteger(ballots) || ballots < 1 || !Number.isSafeInteger(n) || n < 1)
+    return {suspects:[], majority:false};
+  const ranked = ids.filter(id => counts[id] * 2 > ballots).sort((a,b) => counts[b] - counts[a]);
+  const tied = ranked.length > n && counts[ranked[n-1]] === counts[ranked[n]];
+  const suspects = tied ? ranked.filter(id => counts[id] > counts[ranked[n]]) : ranked.slice(0,n);
+  return {suspects, majority:suspects.length === n};
+}
+
 // This state belongs on the host. Peers receive only their own roomView.
 function roomEngine(state, action, actor, options) {
   const {phase, players, settings} = state;
   if (!action || action.seq !== state.seq || !Number.isSafeInteger(action.seq)) return false;
   const host = actor === 'p0';
   if (!players.some(p => p.id === actor && p.online)) return false;
-  if (!host && !['ready','advance','pollVote','pollMore','vote'].includes(action.type)) return false;
+  if (!host && !['ready','advance','pollVote','pollMore','vote','guess','passGuess'].includes(action.type)) return false;
 
   const ids = players.map(p => p.id);
   const roster = new Set(ids);
@@ -26,9 +41,8 @@ function roomEngine(state, action, actor, options) {
     return true;
   }
   function reset() {
-    for (const player of players) player.score = 0;
     state.num = 0;
-    for (const key of ['drawn','spies','ready','voted','counts','lap','order','turn','twist','chosen','voteNow','tie','result']) {
+    for (const key of ['drawn','spies','ready','voted','counts','lap','order','turn','twist','chosen','voteNow','guesses','ballot','result']) {
       delete state[key];
     }
   }
@@ -46,7 +60,8 @@ function roomEngine(state, action, actor, options) {
     state.ready = [];
     state.lap = 0;
     delete state.result;
-    delete state.tie;
+    delete state.guesses;
+    delete state.ballot;
     delete state.counts;
     delete state.voted;
     return enter('cards');
@@ -83,28 +98,47 @@ function roomEngine(state, action, actor, options) {
     delete state.voteNow;
     return vote ? openVote() : clueLap();
   }
-  function score(suspects) {
-    const accused = new Set(suspects), spies = new Set(state.spies);
-    const win = state.spies.every(id => accused.has(id));
-    for (const p of players) if (spies.has(p.id) !== win) p.score++;
-    state.result = {spies:state.spies.slice(), suspects, word:state.drawn.word,
-      win, counts:state.counts};
-    delete state.tie;
+  function score(reason) {
+    const win = reason === 'missed';
+    const spies = new Set(state.spies);
+    const winners = [];
+    for (const p of players) {
+      if (spies.has(p.id) === win) continue;
+      p.score++;
+      winners.push(p.id);
+    }
+    state.result = {spies:state.spies.slice(), ...state.ballot, word:state.drawn.word,
+      win, counts:state.counts, reason, guesses:state.guesses, winners};
     return enter('result');
   }
   function resolve() {
-    const counts = state.counts;
-    const ranked = ids.slice().sort((a,b) => counts[b] - counts[a]);
-    const cutoff = counts[ranked[settings.spies - 1]];
-    const fixed = ranked.filter(id => counts[id] > cutoff);
-    const tied = ranked.filter(id => counts[id] === cutoff);
-    const need = settings.spies - fixed.length;
-    if (tied.length === need) return score(fixed.concat(tied));
-    state.tie = {ids:tied, need, fixed};
-    return enter('tie');
+    state.ballot = resolveBallots(ids,state.counts,state.voted.length,settings.spies);
+    state.guesses = [];
+    const caught = state.ballot.majority && state.spies.every(id => state.ballot.suspects.includes(id));
+    return caught ? enter('guess') : score('escaped');
+  }
+  function submitGuess() {
+    if (phase !== 'guess') return false;
+    const id = state.spies[state.guesses.length];
+    if (action.type === 'skipGuess') {
+      if (!players.some(p => p.id === id && !p.online)) return false;
+    } else if (id !== actor) return false;
+    let text = '';
+    if (action.type === 'guess') {
+      if (typeof action.text !== 'string') return false;
+      text = action.text.trim();
+      if (text.length > 80 || !guessKey(text)) return false;
+    }
+    state.guesses.push({id,text});
+    if (text && guessKey(text) === guessKey(state.drawn.word)) return score('correct');
+    return state.guesses.length === settings.spies ? score('missed') : enter('guess');
   }
 
   switch (action.type) {
+    case 'resetScores':
+      if (phase !== 'lobby') return false;
+      for (const p of players) p.score = 0;
+      return enter('lobby');
     case 'lobby':
       if (phase === 'lobby') return false;
       reset();
@@ -143,9 +177,10 @@ function roomEngine(state, action, actor, options) {
       return state.voted.length === players.length ? resolve() : true;
     case 'finish':
       return phase === 'vote' && state.voted.length > 0 && allOnlineDone(state.voted) && resolve();
-    case 'tieBreak':
-      if (phase !== 'tie' || !validPicks(state.tie.need, new Set(state.tie.ids))) return false;
-      return score(state.tie.fixed.concat(action.ids));
+    case 'guess':
+    case 'passGuess':
+    case 'skipGuess':
+      return submitGuess();
     default:
       return false;
   }
@@ -177,11 +212,15 @@ function roomView(state, actor) {
     const {title,rule} = state.twist;
     view.twist = {title,rule};
   }
-  if (phase === 'tie') view.tie = {ids:state.tie.ids.slice(), need:state.tie.need};
+  if (phase === 'guess') {
+    view.guesser = state.spies[state.guesses.length];
+    view.caught = state.spies.slice();
+  }
   if (phase === 'result') {
     const result = state.result;
     view.result = {spies:result.spies.slice(), suspects:result.suspects.slice(), word,
-      win:result.win, counts:{...result.counts}};
+      win:result.win, counts:{...result.counts}, reason:result.reason, majority:result.majority,
+      guesses:result.guesses.map(({id,text})=>({id,text})), winners:result.winners.slice()};
   }
   return view;
 }
