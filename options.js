@@ -1,7 +1,7 @@
 'use strict';
 let homeMode='local',inviteCode='',draft=null,editingRoom=false,localMatch=null,room=null;
 function ruleSummary(s){
-  return s.rounds+' round'+(s.rounds===1?'':'s')+' · '+s.laps+' clue'+(s.laps===1?'':'s')+' each'+(s.seconds?' · '+s.seconds+'s':'');
+  return s.laps+' round'+(s.laps===1?'':'s')+' · '+s.rounds+' game'+(s.rounds===1?'':'s')+(s.seconds?' · '+s.seconds+'s':'');
 }
 function primaryMenu(){
   return `<div class="modes" role="group" aria-label="Play mode">${[['local','One phone'],['host','Host room'],['join','Join room']].map(([k,label])=>`<button data-do="tab" data-key="${k}" aria-pressed="${homeMode===k}">${label}</button>`).join('')}</div>`;
@@ -35,12 +35,12 @@ function renderRules(){
   const el=$('.game-rules');
   const max=room?Math.max(1,Math.floor((room.state.players.length-1)/2)):maxSpies();
   draft.spies=Math.min(draft.spies,max);
-  el.innerHTML=ruleStep('rounds','Rounds','A new word each round',1,30)+ruleStep('laps','Clues each','Before each vote',1,5)+
-    ruleStep('spies','Imposters',room&&max===1?'Add 5 players for two':'Fewer than half',1,max)+
-    `<div class="timer-setting"><h3>Clue timer</h3><p>For the whole group each time around. Keep playing when it rings if you need longer.</p>
+  el.innerHTML=ruleStep('laps','Rounds','One turn each, same word',1,30)+ruleStep('rounds','Games','New word and roles',1,30)+
+    ruleStep('spies','Imposters',room&&max===1?'Need 5 players for two':'Fewer than half',1,max)+
+    `<div class="timer-setting"><h3>Round timer</h3><p>Everyone shares the timer. It’s a reminder, so you can finish your turns.</p>
     <div class="time-picks">${[0,30,60,90,120,180].map(s=>`<button data-do="time" data-value="${s}" aria-pressed="${draft.seconds===s}">${s?s+'s':'Off'}</button>`).join('')}</div></div>`+
-    switchControl('rHints','Imposter hint','One word to help them bluff',draft.hints,'')+
-    switchControl('rTwists','Twist cards','Surprise rules for every clue lap',draft.twists,'')+
+    switchControl('rHints','Imposter hint','One word at the start only',draft.hints,'')+
+    switchControl('rTwists','Twist cards','A surprise rule each round',draft.twists,'')+
     (draft.twists?'<p class="sample">For example, give the secret a terrible review in exactly three words.</p>':'')+
     '<button class="link" data-do="resetRules">Reset to defaults</button>';
 }
@@ -56,7 +56,7 @@ function handleRules(b){
   if(a==='time')draft.seconds=Number(value);
   if(a==='rHints')draft.hints=!draft.hints;
   if(a==='rTwists')draft.twists=!draft.twists;
-  if(a==='resetRules')Object.assign(draft,{rounds:3,laps:1,spies:1,seconds:0,hints:true,twists:false});
+  if(a==='resetRules')Object.assign(draft,{...gameDefaults,spies:1,hints:true});
   if(a==='rulesDone'){
     closeSheet();
     for(const key of ['rounds','laps','seconds','hints','twists'])prefs[key]=draft[key];
@@ -76,9 +76,42 @@ function refreshSettings(){
     refreshLobby();
   }else screen('setup');
 }
-function clueInfo(twist,deadline){
-  return (twist?`<div class="twist-card"><div>${twistIcon()}<span>Twist card</span></div><h3>${clean(twist.title)}</h3><p>${clean(twist.rule)}</p></div>`:'<p>Give one clue each in this order. Don’t say the secret word or repeat a clue.</p>')+
-    (deadline?`<div class="countdown" data-end="${deadline}">${clockText(deadline)}</div>`:'');
+function gamePrefix(s,num){
+  return s.rounds>1?'Game '+num+'/'+s.rounds+' · ':'';
+}
+function roundTitle(s,num,lap){
+  return `<div class="kicker">${gamePrefix(s,num)}Round ${lap} of ${s.laps}</div>`;
+}
+// A round is one trip around the group. The game keeps the same cards throughout.
+function turnScreen({settings,num,lap,turn,total,speaker,next,active,local=false,twist,deadline,cat,emoji,offline='',skip=false,sending=false}){
+  const title=local?speaker:active?'Your turn!':speaker+'’s turn';
+  const status=active?'Give one word out loud, then tap Next.':'Listen for the clue. The speaker taps Next.';
+  const after=next?`Up next <b>${next}</b>`:lap===settings.laps?'Voting is next':'Next up · Vote or keep going?';
+  const action=active?playBtn(local?'advance':'net-advance',sending?'Passing turn…':'Next','chev',sending?'disabled':''):
+    skip?playBtn('net-skipTurn','Skip offline player','chev'):'';
+  return `<div class="progress"><strong>Turn ${turn+1} of ${total}</strong><span><i style="width:${100*(turn+1)/total}%"></i></span></div>
+    <section class="panel round speaker-card ${active?'speaking':'listening'}">
+      ${roundTitle(settings,num,lap)}
+      <div class="turn-art">${icon('chat',60)}</div>
+      <h2 aria-live="polite">${title}</h2>
+      <div class="category">${clean(emoji)} ${clean(cat)}</div>
+      ${twist?`<div class="twist-card"><div>${twistIcon()}<span>Twist card</span></div><h3>${clean(twist.title)}</h3><p>${clean(twist.rule)}</p></div>`:''}
+      <p>${twist?(active?'Tap Next after your clue.':'The speaker taps Next after their clue.'):status}</p>
+      ${deadline?`<div class="countdown" data-end="${deadline}">${clockText(deadline)}</div>`:''}
+      <div class="up-next">${after}</div>${offline}
+    </section>${action}`;
+}
+function pollScreen(s,num,lap,person=''){
+  const prefix=person?'':'net-';
+  return `<section class="panel round poll-card">
+    ${roundTitle(s,num,lap)}${icon('vote',62)}
+    <h2>Vote or keep going?</h2>
+    ${person?`<div class="poll-player">Pass to <b>${person}</b></div>`:''}
+    <p>${person?'Make your choice privately.':'Choose on your own phone.'} A majority can start voting now. A tie means another round.</p>
+    <p class="same-word">Same word, same roles. No new hints.</p>
+  </section>
+  ${playBtn(prefix+'pollVote','Vote now','vote')}
+  ${playBtn(prefix+'pollMore','Another round','repeat')}`;
 }
 function clockText(end){
   const t=Math.max(0,Math.ceil((end-Date.now())/1000));
@@ -101,6 +134,7 @@ function scoreboard(players,final){
     <div class="score-scroll">${sorted.map((p,i)=>`<div><span>${i===0||p.score===sorted[0].score?'🏆 ':''}${clean(p.name)}</span><b>${p.score}</b></div>`).join('')}</div></div>`;
 }
 function setLocalClues(){
+  round.turn=0;
   if(prefs.twists){
     const deck=TWISTS.filter(t=>t.title!==localMatch.lastTwist);
     round.twist=deck[random(deck.length)];localMatch.lastTwist=round.twist.title;
@@ -108,8 +142,19 @@ function setLocalClues(){
   round.deadline=prefs.seconds?Date.now()+prefs.seconds*1000:0;
   screen('clues');
 }
-function localNext(){
-  round.order=shuffle(people(),[round.order]);round.votes=[];round.lap++;setLocalClues();
+function localAdvance(){
+  if(mode!=='clues')return;
+  if(++round.turn<prefs.size)return screen('clues');
+  if(round.lap>=prefs.laps)return screen('vote');
+  round.turn=0;round.voteNow=0;
+  screen('choice');
+}
+function localPoll(voteNow){
+  if(mode!=='choice')return;
+  if(voteNow)round.voteNow++;
+  if(++round.turn<prefs.size)return screen('choice');
+  if(round.voteNow*2>prefs.size)return screen('vote');
+  round.order=shuffle(people(),[round.order]);round.lap++;setLocalClues();
 }
 function localFinish(){
   if(round.scored)return;

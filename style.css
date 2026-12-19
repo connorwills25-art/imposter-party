@@ -357,3 +357,36 @@ dialog::backdrop{background:#211047a6;backdrop-filter:blur(3px)}
 }
 @media(max-width:335px){.select-value{font-size:.9rem}.settings .label>svg{width:29px}.host-rules .label>svg{width:29px}}
 
+
+/* Current speaker and end-of-round choice */
+.speaker-card,.poll-card{padding-block:clamp(18px,3.5svh,32px)}
+.speaker-card .turn-art{width:94px;height:94px;display:grid;place-items:center;margin:22px auto 18px;border:var(--border);border-radius:50%;background:#eee5ff;box-shadow:0 4px var(--ink);transform:rotate(-7deg)}
+.speaking .turn-art{background:var(--gold)}
+.speaker-card h2{font-size:clamp(2rem,8.4vw,2.7rem);margin-block:8px 12px;line-height:1.07}
+.speaker-card .category{display:inline-flex;gap:5px;background:#eee5ff;border-radius:15px;padding:7px 13px;margin:1px auto 8px;overflow-wrap:anywhere}
+.speaker-card>p{max-width:28ch;text-wrap:balance;line-height:1.35}
+.speaker-card .up-next{margin-top:18px;padding-top:16px;border-top:2px dashed #e2d8cd;color:var(--grey);font-weight:700}
+.speaker-card .up-next b,.poll-player b{color:var(--violet);font:1.2rem var(--round);padding-left:4px}
+.poll-card>.kicker+svg{display:block;margin:18px auto 2px}
+.poll-card h2{font-size:clamp(1.67rem,6.6vw,2.03rem);text-wrap:balance}
+.poll-card p{line-height:1.36;text-wrap:balance}
+.poll-card .same-word{font-size:.94rem;color:var(--violet);margin:13px auto 0;font-weight:700}
+.poll-player{border-radius:14px;padding:12px 9px;background:#eee5ff;margin:14px 0;font-weight:700}
+.choice .primary+.primary{background:var(--paper);box-shadow:0 var(--lift) var(--ink),inset 0 4px white,inset 0 -6px #eedfce}
+.choice .primary+.primary:active{box-shadow:0 1px var(--ink),inset 0 -3px #eedfce}
+.choice .primary svg{width:30px;height:30px}
+@media(max-height:720px){
+ .speaker-card .turn-art{width:66px;height:66px;margin:12px auto}
+ .turn-art svg{width:42px;height:42px}
+ .speaker-card h2{font-size:1.92rem;margin-bottom:6px}
+ .speaker-card .up-next{padding-top:9px;margin-top:11px}
+ .speaker-card .category{margin-bottom:1px}
+ .speaker-card .twist-card{margin-block:9px}
+ .speaker-card .countdown{margin-top:8px}
+ .choice .poll-card .kicker+svg{height:44px;width:44px;margin-top:10px}
+ .poll-card p{font-size:.94rem}
+}
+@media(max-height:600px){
+ .speaker-card .turn-art,.choice .poll-card .kicker+svg{display:none}
+ .speaker-card .kicker{margin-bottom:10px}
+}

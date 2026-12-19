@@ -1,5 +1,5 @@
 'use strict';
-const liveGameURL='https://connorwills25-art.github.io/imposter-party/';
+const liveGameURL='https://connorwills25-art.github.io/imposter-party/?v=3';
 const codeFormat=c=>c.slice(0,4)+' '+c.slice(4);
 const codeClean=c=>String(c||'').toUpperCase().replace(/[\s-]/g,'');
 const codeValid=c=>/^[A-HJ-NP-Z2-9]{8}$/.test(c);
@@ -19,10 +19,10 @@ function roomForm(){
     </section>${playBtn('net-connect',hosting?'Create room':'Join game',hosting?'plus':'play')}`;
 }
 function sessionData(){
-  try{return JSON.parse(sessionStorage.getItem('imp.live2'))}catch{return null}
+  try{return JSON.parse(sessionStorage.getItem('imp.live3'))}catch{return null}
 }
 function remember(r){
-  try{sessionStorage.setItem('imp.live2',JSON.stringify({code:r.code,hosting:r.hosting,name:r.name,key:r.identity.key,
+  try{sessionStorage.setItem('imp.live3',JSON.stringify({code:r.code,hosting:r.hosting,name:r.name,key:r.identity.key,
     state:r.hosting?r.state:null,serial:r.serial,revision:r.rev,at:Date.now()}))}catch{}
 }
 function initJoin(){
@@ -195,7 +195,7 @@ function guestReceive(r,data){
   r.me=data.me;r.rev=data.rev;r.view=data.view;r.clockDelta=data.at-Date.now();
   const changed=!old||r.view.seq!==old.seq;
   if(changed)resetTurn(r);
-  if(r.waiting&&(r.view.ready.includes(r.me)||r.view.voted.includes(r.me)))r.waiting=null;
+  if(r.waiting&&(r.view.ready.includes(r.me)||r.view.chosen.includes(r.me)||r.view.voted.includes(r.me)))r.waiting=null;
   if(!changed&&r.shown&&r.view.phase==='cards')return;
   paintRoom(changed);
 }
@@ -226,7 +226,7 @@ function endRoom(send=true){
     setTimeout(()=>r.wire.close(),500+35*(r.state?.players.length||1));
   }else r.wire?.close();
   room=null;
-  try{sessionStorage.removeItem('imp.live2')}catch{}
+  try{sessionStorage.removeItem('imp.live3')}catch{}
   clearRoomURL();closeSheet();homeMode=r.hosting?'host':'join';inviteCode=r.hosting?'':r.code;screen('setup');
 }
 function roster(v){
@@ -257,11 +257,12 @@ function nameOf(v,id){
   return clean(v.players.find(p=>p.id===id)?.name||'Player');
 }
 function roundLabel(v){
-  return `<div class="kicker">Round ${v.num} of ${v.settings.rounds}${v.phase==='clues'?' · Lap '+v.lap:''}</div>`;
+  return v.phase==='cards'?`<div class="kicker">${gamePrefix(v.settings,v.num)}Your card</div>`:
+    roundTitle(v.settings,v.num,v.lap);
 }
 function waitingFor(v,list){
   const waiting=v.players.filter(p=>!list.includes(p.id));
-  return `<h3>${list.length} of ${v.players.length} ${v.phase==='cards'?'ready':'voted'}</h3>
+  return `<h3>${list.length} of ${v.players.length} ${v.phase==='cards'?'ready':v.phase==='choice'?'have chosen':'voted'}</h3>
     <p>${waiting.length?'Waiting for '+waiting.map(p=>clean(p.name)+(p.online?'':' (offline)')).join(', '):'Everyone is ready.'}</p>`;
 }
 function offlineNote(v){
@@ -281,26 +282,31 @@ function cardsUI(r,v){
     <div class="category">${clean(v.emoji)} ${clean(v.cat)}</div>
     <div class="reveal"><div class="kicker">${spy?(v.settings.hints?'Your hint':'No hint'):'Secret word'}</div>
     <strong>${clean(text)||'???'}</strong></div>
-    <p>${spy?'Listen closely and blend in.':'Keep the word to yourself.'}</p>`;
+    <p>${spy?(v.settings.hints?'Remember this hint. You only get one.':'Listen closely and blend in.'):'Remember the word for every round.'}</p>`;
   return `<div class="panel identity private">${roundLabel(v)}${r.shown?front:hidden}</div>`+
     (r.shown?playBtn('net-ready','Hide & ready','lock'):playBtn('net-show','Reveal my card','eye'));
 }
 function cluesUI(r,v){
-  const last=v.lap>=v.settings.laps;
-  return `<section class="panel round">${roundLabel(v)}
-    <h2>${v.twist?'Here’s the twist!':'Your turn to talk'}</h2>
-    <div class="category">${clean(v.emoji)} ${clean(v.cat)}</div>
-    ${clueInfo(v.twist,v.deadline?v.deadline-r.clockDelta:0)}
-    <ol class="lineup">${v.order.map((id,i)=>`<li><b>${i+1}</b><span>${nameOf(v,id)}${id===r.me?' (you)':''}</span></li>`).join('')}</ol>
-    ${offlineNote(v)}
-    ${r.hosting?'':'<p class="fine">The host moves everyone on together.</p>'}
-    </section>${r.hosting?playBtn('net-advance',last?'Time to vote':'Next clue lap','')+(last?secondary('net-again','Extra clue lap'):''):''}`;
+  const speaker=v.order[v.turn],next=v.order[v.turn+1];
+  const active=speaker===r.me,skip=r.hosting&&v.players.some(p=>p.id===speaker&&!p.online);
+  return turnScreen({settings:v.settings,num:v.num,lap:v.lap,turn:v.turn,total:v.order.length,
+    speaker:nameOf(v,speaker),next:next?(next===r.me?'You':nameOf(v,next)):'',
+    active,skip,sending:!!r.waiting,offline:offlineNote(v),cat:v.cat,emoji:v.emoji,
+    twist:v.twist,deadline:v.deadline?v.deadline-r.clockDelta:0});
+}
+function choiceUI(r,v){
+  if(!r.waiting&&!v.chosen.includes(r.me))return pollScreen(v.settings,v.num,v.lap);
+  const done=v.players.every(p=>!p.online||v.chosen.includes(p.id));
+  return `<section class="panel round">${roundLabel(v)}${icon('vote',64)}
+    <h2>${r.waiting?'Sending choice…':'Choice locked in'}</h2>
+    ${waitingFor(v,v.chosen)}</section>`+
+    (r.hosting&&done?playBtn('net-finishPoll','Count choices so far','check'):'');
 }
 function voteUI(r,v){
   const tie=v.phase==='tie',n=tie?v.tie.need:v.settings.spies;
   if(tie&&!r.hosting){
     return `<section class="panel round">${roundLabel(v)}<h2>It’s a tie!</h2><p>${v.tie.ids.map(id=>nameOf(v,id)).join(', ')}</p>
-      <p>Point together to break the tie, or let the host start another clue lap.</p></section>`;
+      <p>Point together to break the tie. The host will enter the result.</p></section>`;
   }
   if(r.waiting||v.voted.includes(r.me)){
     return `<section class="panel round">${roundLabel(v)}${icon('vote',64)}<h2>${r.waiting?'Sending vote…':'Vote locked in'}</h2>${waitingFor(v,v.voted)}</section>`+
@@ -312,8 +318,7 @@ function voteUI(r,v){
     <p>${tie?'Point together, then pick '+n+' from the tied players.':'Pick '+n+(n===1?' suspect':' suspects')+' on your own phone. Votes are private.'}</p>
     <div class="votes">${ids.map(id=>`<button data-do="net-pick" data-pid="${id}" aria-pressed="${r.picks.includes(id)}"><i>${icon('check',16)}</i><span>${nameOf(v,id)}</span></button>`).join('')}</div>
     <b class="tally" aria-live="polite">${r.picks.length} of ${n} selected</b>
-    </section>${playBtn(tie?'net-tieBreak':'net-vote',tie?'Reveal results':'Lock in vote','check',r.picks.length===n?'':'disabled')}
-    ${tie?secondary('net-again','Give more clues & revote'):''}`;
+    </section>${playBtn(tie?'net-tieBreak':'net-vote',tie?'Reveal results':'Lock in vote','check',r.picks.length===n?'':'disabled')}`;
 }
 function resultsUI(r,v){
   const a=v.result,final=v.num>=v.settings.rounds,canGo=v.players.every(p=>p.online);
@@ -322,11 +327,10 @@ function resultsUI(r,v){
     <div class="reveal"><div class="kicker">${a.spies.length===1?'The imposter':'The imposters'}</div>
       <strong>${a.spies.map(id=>nameOf(v,id)).join(', ')}</strong></div>
     <div class="summary"><div>Secret word<b>${clean(a.word)}</b></div>
-      ${v.settings.hints?`<div>Hint<b>${clean(a.hint)}</b></div>`:''}
       <div>Group vote<b>${a.suspects.map(id=>nameOf(v,id)).join(', ')}</b></div>
     </div>${scoreboard(v.players,final)}${offlineNote(v)}
     ${!r.hosting?'<p class="fine">Waiting for the host.</p>':''}
-  </section>${r.hosting?playBtn(final?'net-rematch':'net-next',final?'Play again':'Next round',final?'repeat':'play',canGo?'':'disabled')+secondary(final?'net-lobby':'quit','Back to lobby'):''}`;
+  </section>${r.hosting?playBtn(final?'net-rematch':'net-next',final?'Play again':'Next game',final?'repeat':'play',canGo?'':'disabled')+secondary(final?'net-lobby':'quit','Back to lobby'):''}`;
 }
 function paintRoom(focus=false){
   const r=room;if(!r)return;
@@ -339,7 +343,7 @@ function paintRoom(focus=false){
       <div class="kicker">${codeFormat(r.code)}</div>
       <p>${r.hosting?'Checking the connection. Keep this tab open.':'Check the code and make sure the host has the game open.'}</p>
       ${r.slow?'<p>Check your internet or try a different network.</p>':''}</section>${r.slow?playBtn('net-retry','Reconnect','repeat'):''}${secondary('net-exit','Cancel')}`;
-  }else ui=({lobby:lobbyUI,cards:cardsUI,clues:cluesUI,vote:voteUI,tie:voteUI,result:resultsUI})[v.phase](r,v);
+  }else ui=({lobby:lobbyUI,cards:cardsUI,clues:cluesUI,choice:choiceUI,vote:voteUI,tie:voteUI,result:resultsUI})[v.phase](r,v);
   if(!focus&&ui===r.lastDraw)return;
   const before=$('.roster')?.scrollTop;
   r.lastDraw=ui;main.className='room '+(v?.phase||'connecting');main.innerHTML=ui;

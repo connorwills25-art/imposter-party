@@ -7,7 +7,12 @@ const range=n=>Array.from({length:n},(_,i)=>i);
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem('imp.v1.'+key))??fallback}catch{return fallback}};
 const save=(key,value)=>{try{localStorage.setItem('imp.v1.'+key,JSON.stringify(value));return true}catch{return false}};
 let prefs=read('options',{size:6,spies:1,hints:true,names:[],selected:null,sound:true});
-prefs={rounds:3,laps:1,twists:false,seconds:0,...prefs};
+// Keep saved names and category choices. V2 used "rounds" for separate deals.
+// The storage and room fields now map to Games (rounds) and Rounds (laps).
+const gameDefaults={rounds:1,laps:2,twists:false,seconds:0};
+if(prefs.turnVersion!==3){
+  prefs={...gameDefaults,...prefs,rounds:1,laps:prefs.laps>1?prefs.laps:2,turnVersion:3};
+}
 let custom=read('custom',[]), historyWords=read('used',[]), used=new Set(historyWords);
 let round=null, mode='setup', modal='', selections, filter='', search='', editId=null, audio, tipTimer;
 const allPacks=()=>[...custom,...PACKS];
@@ -88,7 +93,7 @@ function header(){
 function screen(next){
   mode=next;
   header();
-  const render={setup,pass,secret,clues,vote,result}[mode];
+  const render={setup,pass,secret,clues,choice,vote,result}[mode];
   main.className=mode;
   main.innerHTML=render();
   main.focus({preventScroll:true});
@@ -126,7 +131,7 @@ function change(key,delta){
   });
 }
 function progress(){
-  return `<div class="progress"><strong>Round ${localMatch.num}/${prefs.rounds} · Card ${round.turn+1}/${prefs.size}</strong><span><i style="width:${100*(round.turn+1)/prefs.size}%"></i></span></div>`;
+  return `<div class="progress"><strong>${gamePrefix(prefs,localMatch.num)}Card ${round.turn+1}/${prefs.size}</strong><span><i style="width:${100*(round.turn+1)/prefs.size}%"></i></span></div>`;
 }
 function pass(){
   const initial=round.turn===0&&people().some(i=>!prefs.names[i]);
@@ -145,25 +150,25 @@ function secret(){
     <div class="category">${round.emoji} ${clean(round.cat)}</div>
     <div class="reveal"><div class="kicker">${spy?(prefs.hints?'Your hint':'No hint'):'Secret word'}</div>
     <strong>${spy?(prefs.hints?clean(round.hint):'???'):clean(round.word)}</strong></div>
-    <p>${spy?'Blend in and try to work out the word.':'Give a clue without saying the word.'}</p>
+    <p>${spy?(prefs.hints?'Remember this hint. You only get one.':'Listen closely and blend in.'):'Remember the word for every round.'}</p>
   </div>${playBtn('pass',round.turn+1===prefs.size?'Hide & start clues':'Hide & pass','lock')}`;
 }
-function categoryLine(){return `<div class="category">${round.emoji} ${clean(round.cat)}</div>`}
 function clues(){
-  return `<section class="panel round">
-    <div class="kicker">Round ${localMatch.num} of ${prefs.rounds} · Lap ${round.lap}</div>
-    <h2>${round.twist?'Here’s the twist!':'Your turn to talk'}</h2>
-    ${categoryLine()}${clueInfo(round.twist,round.deadline)}
-    <ol class="lineup">${round.order.map((i,j)=>`<li><b>${j+1}</b><span>${player(i)}</span></li>`).join('')}</ol>
-  </section>${round.lap<prefs.laps?playBtn('again','Next clue lap','repeat'):playBtn('toVote','Time to vote','')+secondary('again','Extra clue lap')}`;
+  const {order,turn,lap,twist,deadline,cat,emoji}=round;
+  return turnScreen({settings:prefs,num:localMatch.num,lap,turn,total:order.length,
+    speaker:player(order[turn]),next:turn+1<order.length?player(order[turn+1]):'',
+    active:true,local:true,twist,deadline,cat,emoji});
+}
+function choice(){
+  return pollScreen(prefs,localMatch.num,round.lap,player(round.order[round.turn]));
 }
 function vote(){
   const n=prefs.spies;
-  return `<section class="panel round"><div class="kicker">Group vote</div><h2>Who’s bluffing?</h2>
-    <p>Point at the same time. Select the ${n===1?'person':n+' people'} with the most votes. If tied, take another clue round.</p>
+  return `<section class="panel round">${roundTitle(prefs,localMatch.num,round.lap)}<h2>Who’s bluffing?</h2>
+    <p>Point at the same time. Select the ${n===1?'person':n+' people'} with the most votes. If tied, vote again between the tied players.</p>
     <div class="votes">${people().map(i=>`<button data-do="pick" aria-pressed="false" data-id="${i}"><i>${icon('check',16)}</i><span>${player(i)}</span></button>`).join('')}</div>
     <b class="tally" aria-live="polite">0 of ${n} selected</b></section>
-    ${playBtn('reveal','Reveal results','eye','disabled')}${secondary('again','Extra clue lap')}`;
+    ${playBtn('reveal','Reveal results','eye','disabled')}`;
 }
 function pick(i){
   const v=round.votes;
@@ -179,15 +184,14 @@ function result(){
   const final=localMatch.num>=prefs.rounds;
   const hits=round.spies.filter(i=>round.votes.includes(i)).length, win=hits===prefs.spies;
   return `<section class="panel round result-card">
-    <div class="kicker">Round ${localMatch.num} of ${prefs.rounds}</div>${icon(win?'trophy':'spy',54)}
+    ${roundTitle(prefs,localMatch.num,round.lap)}${icon(win?'trophy':'spy',54)}
     <h2>${win?'Players win!':prefs.spies===1?'Imposter wins!':'Imposters win!'}</h2>
     <p>${prefs.spies===1?(win?'You caught the imposter.':'The imposter got away!'):'You caught '+hits+' of '+prefs.spies+' imposters.'}</p>
     <div class="reveal"><div class="kicker">${prefs.spies===1?'The imposter':'The imposters'}</div>
     <strong>${round.spies.map(player).join(', ')}</strong></div>
     <div class="summary"><div>Secret word<b>${clean(round.word)}</b></div>
-    ${prefs.hints?`<div>Hint<b>${clean(round.hint)}</b></div>`:''}
     <div>Group vote<b>${round.votes.map(player).join(', ')}</b></div></div>
-    ${scoreboard(localMatch.players,final)}</section>${final?playBtn('start','Play again','repeat'):playBtn('next','Next round','play')}${secondary('home',final?'Game settings':'End match')}`;
+    ${scoreboard(localMatch.players,final)}</section>${final?playBtn('start','Play again','repeat'):playBtn('next','Next game','play')}${secondary('home',final?'Game settings':'End match')}`;
 }
 
 // Secondary screens share a native modal so focus stays within the active controls.
@@ -204,9 +208,10 @@ function help(){
   const rule=(ico,label,text)=>`<div>${icon(ico,42)}<div><h3>${label}</h3><p>${text}</p></div></div>`;
   openSheet('help','How to play',`<div class="scroll instructions">
     ${rule('players','Choose how to play','Pass one phone between 3–20 friends, or host a room. Friends join with the QR, link or code. Keep the host tab open. Everyone gives clues out loud.')}
-    ${rule('card','Read your card','Check your role in private and hide it. Players see the same word. Imposters see the category and can get a one-word hint.')}
-    ${rule('chat','Bluff your way through','Give a clue in the order shown. Never say the secret. Switch on twist cards for a surprise rule each time around. The optional timer is a guide.')}
-    ${rule('vote','Vote and score','On one phone, point together and tap the group’s suspects. In a room, vote privately on your screen. Catch every imposter or the imposters win. Winners earn one point each per round.')}
+    ${rule('card','Read your card once','Players see the same secret word. Imposters get the category and, if enabled, one hint at the start. Keep your role for the whole game.')}
+    ${rule('chat','Take turns','When your name comes up, say one clue out loud and tap Next. Never say the secret. Twist cards change the rules for everyone each round.')}
+    ${rule('repeat','Vote or keep going','After everyone speaks, choose privately. A majority can start voting early. Otherwise, the same group goes again in a new order. The last round goes straight to voting.')}
+    ${rule('vote','Catch the imposter','In a room, vote on your phone. On one phone, point together and select the top suspects. Catch every imposter or the imposters win. Winners get one point. Each new game deals new cards.')}
     </div>`,playBtn('close','Got it','check'))
 }
 function names(){
@@ -344,8 +349,8 @@ function handle(b){
     case 'pass':
       if(++round.turn===prefs.size)setLocalClues();else screen('pass');
       protectedUntil=performance.now()+520;break;
-    case 'again':localNext();break;
-    case 'toVote':screen('vote');break;
+    case 'advance':localAdvance();break;
+    case 'pollVote':case 'pollMore':localPoll(action==='pollVote');break;
     case 'pick':pick(+id);break;
     case 'reveal':if(round.votes.length===prefs.spies)localFinish();break;
     case 'quit':
@@ -357,7 +362,12 @@ function handle(b){
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('button[data-do]');
-  if(b&&!b.disabled)handle(b);
+  if(!b||b.disabled)return;
+  if(['advance','pollVote','pollMore','net-advance','net-pollVote','net-pollMore','net-skipTurn'].includes(b.dataset.do)){
+    if(performance.now()<protectedUntil)return;
+    protectedUntil=performance.now()+370;
+  }
+  handle(b);
 });
 sheet.addEventListener('cancel',e=>{e.preventDefault();dismiss()});
 sheet.addEventListener('input',e=>{if(e.target.type==='search'){search=e.target.value;fillList()}});
