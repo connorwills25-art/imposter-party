@@ -246,3 +246,114 @@ dialog::backdrop{background:#211047a6;backdrop-filter:blur(3px)}
  .search{padding-block:6px}
  .link{min-height:34px}
 }
+
+/* Match setup */
+.setup-inner{gap:clamp(15px,2.15svh,21px)}
+.setup-inner h1{width:min(102%,46svh)}
+.setup-inner .settings{--row:clamp(60px,8.3svh,77px)}
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;width:100%;border:var(--border);background:#5330a3;padding:4px;border-radius:20px;box-shadow:0 3px var(--ink);gap:3px}
+.modes button{min-height:42px;border-radius:13px;font:clamp(.93rem,3.85vw,1.1rem) var(--round);color:white;white-space:nowrap}
+.modes [aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:0 2px var(--ink)}
+.modes [aria-pressed=false]:hover{background:#ffffff16}
+.entry,.room-lobby{width:100%;padding:22px}
+.entry h2{margin-bottom:10px}
+.entry label{display:block;text-align:left;font-weight:700;margin:17px 0 12px}
+.entry input,.copy-url{display:block;margin-top:6px;border:2px solid #bcb0d0;border-radius:12px;background:white;padding:13px;width:100%;font-weight:400}
+#roomKey{text-transform:uppercase;letter-spacing:.12em;font-weight:700}
+.entry small,.fine{font-size:.93rem;line-height:1.4;color:var(--grey);display:block;margin-top:13px}
+.entry .error:not(:empty){margin-top:10px}
+.game-rules{padding-top:0}
+.game-rules .row,.host-rules .row{min-height:72px}
+.game-rules .label{font-size:1.17rem;white-space:normal}
+.game-rules .label small{line-height:1.25}
+.game-rules .stepper strong{font-size:1.4rem;min-width:36px}
+.game-rules .switch{flex:none}
+.game-rules .link{margin:6px auto 0}
+.sample{font-size:.94rem;background:#efe5ff;padding:12px;border-radius:12px}
+.timer-setting{padding:13px 0;border-block:2px dashed #dfd6cc}
+.timer-setting p{font-size:.9rem;margin:5px 0 10px}
+.time-picks{display:flex;gap:5px}
+.time-picks button{flex:1;min-height:41px;font-weight:700;font-size:.91rem;border-radius:10px;background:#ece3ff;color:var(--violet)}
+.time-picks [aria-pressed=true]{background:var(--violet);color:white}
+.twist-card{margin:12px 0 16px;border:2.5px solid var(--ink);border-radius:18px;background:#ffe887;padding:8px 15px 10px;box-shadow:0 3px var(--ink)}
+.twist-card>div{display:flex;justify-content:center;align-items:center;gap:5px;font-size:.83rem;text-transform:uppercase;letter-spacing:.08em;font-weight:700}
+.twist-card svg{width:28px;height:28px}
+.twist-card h3{font-size:1.42rem;margin-top:4px}
+.twist-card p{color:var(--ink);line-height:1.3;margin:6px auto 4px}
+.countdown{font:1.22rem var(--round);color:var(--violet);margin:14px auto 0}
+.expired{color:#ac273e}
+.scoreboard{margin-top:18px;border-radius:16px;background:#eee7ff;padding:15px}
+.scoreboard .champion{color:var(--violet);font-weight:bold}
+.score-scroll{max-height:25svh;overflow:auto;padding-inline:4px}
+.score-scroll>div{display:flex;justify-content:space-between;gap:16px;padding:8px 0 4px;text-align:left}
+.score-scroll b{font-family:var(--round)}
+.room-lobby{overflow-wrap:anywhere}
+.room-lobby h2{margin-block:8px}
+.room-lobby h3{text-align:left;font-size:1.2rem;margin-top:17px}
+.invite{display:flex;align-items:center;justify-content:space-around;gap:10px}
+.invite>div:last-child{flex:auto}
+.qr{background:white;line-height:0;border:2px solid;border-radius:14px;overflow:hidden;width:min(46%,166px);flex:none}
+.qr svg{width:100%;height:auto;display:block}
+.invite h2{font-size:clamp(1.19rem,5.8vw,1.65rem);letter-spacing:.02em;white-space:nowrap}
+.invite .kicker{font-size:.8rem}
+.link-button{color:white;background:var(--violet);min-height:42px;font-weight:700;padding:9px 14px;border-radius:13px}
+.copy-invite{margin:4px auto 0;min-height:34px}
+.roster{margin:9px 0;overflow-y:auto;max-height:24svh;background:#eee6ff;border-radius:14px;padding:2px 12px}
+.member{display:flex;align-items:center;gap:8px;min-height:42px;text-align:left}
+.member+.member{border-top:1px solid #d6c8ed}
+.member b{flex:1}
+.member button{min-width:35px;min-height:40px}
+.member small{color:#5b4d78}
+.presence{border-radius:50%;width:11px;height:11px;background:#af95a3;border:1.5px solid var(--ink);flex:none}
+.here{background:#5fe2a4}
+.rule-chips{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 9px;font-size:.89rem;font-weight:700;line-height:1.4;color:var(--violet);margin-top:10px}
+.room-lobby .host-rules+.rule-chips span:first-child{display:none}
+.room .fine{margin-block:10px 4px}
+.room .lineup{margin-bottom:14px}
+.room .offline{color:#9b3040;font-size:.92rem;margin-top:14px}
+.room .round>.kicker+svg,.room .result-card>.kicker+svg,.result-card>.kicker+svg{margin:14px auto 3px}
+.room .round>h3{margin:18px auto 5px}
+@media(max-height:760px){
+ .setup-inner .settings{--row:clamp(56px,8.6svh,65px)}
+ .setup-inner h1{width:min(95%,46svh)}
+ .setup-inner{gap:14px}
+ .settings .label{min-height:50px}
+ .label>svg{width:34px}
+ .modes button{min-height:38px}
+ .entry,.room-lobby{padding:15px}
+}
+@media(max-width:370px){
+ .modes button{font-size:.88rem}
+ .game-rules .stepper button{min-width:36px;width:36px;height:36px}
+ .game-rules .label small{font-size:.82rem}
+ .game-rules .label{font-size:1.08rem}
+ .time-picks button{font-size:.8rem}
+ .room-lobby{padding:13px}
+ .invite h2{font-size:1.1rem}
+ .invite .link-button{font-size:.93rem}
+ .host-rules .label small,.settings .label small{font-size:.8rem}
+}
+@media(max-height:665px){
+ .setup-inner .settings{--row:53px}
+ .setup-inner h1{width:min(91%,35svh);min-width:170px}
+ .setup-inner{gap:12px}
+ .settings .label{min-height:48px}
+ .modes{padding:3px}
+ .modes button{min-height:36px}
+ .entry p{font-size:.94rem}
+ .entry label{margin-block:10px}
+ .entry input{padding:10px}
+ .entry small{margin-top:9px}
+}
+@media(max-height:510px) and (min-width:600px){
+ .setup-inner h1{grid-column:1;grid-row:1/3;min-width:100%}
+ .setup-inner .modes{grid-column:2;grid-row:1}
+ .setup-inner .settings,.setup-inner .entry{grid-column:2;grid-row:2/4}
+ .setup-inner>.primary{grid-column:1;grid-row:3}
+ .setup-inner{grid-template-rows:auto 1fr auto}
+ .setup-inner .settings{--row:51px}
+ .setup-inner .entry{padding:12px}
+ .entry p,.entry small{font-size:.87rem}
+}
+@media(max-width:335px){.select-value{font-size:.9rem}.settings .label>svg{width:29px}.host-rules .label>svg{width:29px}}
+

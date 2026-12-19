@@ -1,0 +1,409 @@
+'use strict';
+const liveGameURL='https://connorwills25-art.github.io/imposter-party/';
+const codeFormat=c=>c.slice(0,4)+' '+c.slice(4);
+const codeClean=c=>String(c||'').toUpperCase().replace(/[\s-]/g,'');
+const codeValid=c=>/^[A-HJ-NP-Z2-9]{8}$/.test(c);
+let launching=false;
+function clearRoomURL(){
+  if(location.hash)try{history.replaceState(null,'',location.pathname+location.search)}catch{}
+}
+function roomForm(){
+  const hosting=homeMode==='host';
+  return `<section class="panel entry">
+    <h2>${hosting?'Host a room':'Join a room'}</h2>
+    <p>${hosting?'Play on separate phones. Invite your friends and set the rules in the lobby.':'Enter the code on the host’s screen or scan their QR with your camera.'}</p>
+    <label>Nickname<input id="alias" maxlength="18" placeholder="Your name" autocomplete="off" enterkeyhint="${hosting?'go':'next'}"></label>
+    ${hosting?'':`<label>Room code<input id="roomKey" value="${clean(inviteCode)}" maxlength="12" placeholder="ABCD 2345" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go"></label>`}
+    <small>${hosting?'Keep this tab open while you host. ':'Use a nickname the group will recognise. '}Internet required.</small>
+    <div role="alert" class="error" id="formError"></div>
+    </section>${playBtn('net-connect',hosting?'Create room':'Join game',hosting?'plus':'play')}`;
+}
+function sessionData(){
+  try{return JSON.parse(sessionStorage.getItem('imp.live2'))}catch{return null}
+}
+function remember(r){
+  try{sessionStorage.setItem('imp.live2',JSON.stringify({code:r.code,hosting:r.hosting,name:r.name,key:r.identity.key,
+    state:r.hosting?r.state:null,serial:r.serial,revision:r.rev,at:Date.now()}))}catch{}
+}
+function initJoin(){
+  const hash=location.hash.match(/^#(join|host)=([a-zA-Z0-9-]+)$/);
+  const save=sessionData();
+  if(hash&&codeValid(codeClean(hash[2]))){
+    homeMode='join';inviteCode=codeClean(hash[2]);
+    if(save&&save.code===inviteCode&&save.hosting===(hash[1]==='host')&&Date.now()-save.at<6*3600000){
+      startRoom(save.name,save.hosting,save.code,save);return;
+    }
+  }
+  screen('setup');
+}
+function aliasClean(n){
+  return String(n||'').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim().replace(/\s+/g,' ').slice(0,18);
+}
+function connectForm(){
+  if(launching)return;
+  const name=aliasClean($('#alias').value),hosting=homeMode==='host',code=codeClean($('#roomKey')?.value);
+  if(!name){$('#formError').textContent='Add a nickname first.';$('#alias').focus();return}
+  if(!hosting&&!codeValid(code)){$('#formError').textContent='Check the eight letters and numbers on the host’s phone.';$('#roomKey').focus();return}
+  startRoom(name,hosting,code);
+}
+function lobbySettings(spies){
+  const packs=selectedPacks();
+  const category=packs.length===allPacks().length?'All '+packs.length+' categories':packs.length===1?packs[0].name:packs.length+' categories';
+  const {rounds,laps,seconds,hints,twists}=prefs;
+  return {rounds,laps,seconds,spies,hints,twists,category};
+}
+async function startRoom(name,hosting,code,saved=null){
+  launching=true;
+  const button=$('[data-do=net-connect]');
+  if(button){button.disabled=true;button.textContent='Connecting…'}
+  try{
+    const identity=await PartyWire.create(saved?.key);
+    if(hosting)code=identity.code;
+    const state=hosting?(saved?.state||{seq:0,phase:'lobby',players:[{id:'p0',name,online:true,score:0}],num:0,settings:lobbySettings(prefs.spies)}):null;
+    const r=room={hosting,name,code,identity,state,me:hosting?'p0':'',view:null,linked:false,error:'',
+      created:Date.now(),serial:saved?.serial||0,rev:saved?.revision||0,lastReply:0,waiting:null,shown:false,picks:[],lastDraw:'',clockDelta:0};
+    if(hosting){
+      for(const p of state.players)if(p.id!=='p0')p.last=Date.now();
+      r.invite=liveGameURL+'#join='+code;r.qr=inviteQR(r.invite);r.view=roomView(state,'p0');
+    }
+    try{history.replaceState(null,'',location.pathname+location.search+'#'+(hosting?'host':'join')+'='+code)}catch{}
+    mode='room';header();remember(r);paintRoom(true);
+    r.wire=PartyWire.open({identity,code,hosting,
+      onLink:up=>{
+        if(room!==r)return;
+        r.linked=up;
+        if(!hosting&&up)syncGuest(r,true);
+        if(!up)r.shown=false;
+        paintRoom();
+      },
+      onData:(peer,data)=>{if(room===r&&data&&typeof data==='object'){
+        if(hosting)hostReceive(r,peer,data);else guestReceive(r,data);
+      }},
+      onGone:peer=>{
+        if(room!==r||!hosting)return;
+        const p=state.players.find(p=>p.peer===peer);
+        if(p&&p.online){p.online=false;publish(r)}
+      }
+    });
+    r.interval=setInterval(()=>maintain(r),1000);
+    if(hosting&&saved)publish(r);
+    wakeHost();
+  }catch(error){
+    if(room)endRoom(false);
+    else screen('setup');
+    if($('#formError'))$('#formError').textContent='Open the live HTTPS game in a current browser to join a room.';
+    else notice('Couldn’t start this room. Try the live link.');
+  }finally{launching=false}
+}
+async function wakeHost(){
+  const r=room;
+  if(!r?.hosting||document.hidden||r.wake&&!r.wake.released)return;
+  try{
+    const lock=await navigator.wakeLock.request('screen');
+    if(room!==r)lock.release();else r.wake=lock;
+  }catch{}
+}
+function syncGuest(r,force=false){
+  if(!r.linked||r.error)return;
+  r.lastSync=Date.now();
+  return r.wire.send(null,{op:'join',name:r.name,rev:force||!r.view?-1:r.rev});
+}
+function maintain(r){
+  if(r!==room)return;
+  const t=Date.now();
+  if(r.hosting){
+    let changed=false;
+    for(const p of r.state.players){
+      if(p.peer&&p.online&&t-p.last>23500){p.online=false;changed=true}
+    }
+    if(changed)publish(r);
+  }else if(r.linked&&!r.error){
+    if(r.waiting&&t-r.waiting.sent>2300){
+      r.waiting.sent=t;
+      r.wire.send(null,{op:'action',action:r.waiting.action});
+    }
+    if(t-(r.lastSync||0)>8200)syncGuest(r);
+    if(t-r.lastReply>20000&&t-r.created>20000){r.lastReply=t;r.wire.reconnect()}
+  }
+  if(!r.error&&t-r.created>9000&&!r.slow){r.slow=true;if(!r.linked||!r.view)paintRoom()}
+  if(t-(r.kept||r.created)>60000){r.kept=t;remember(r)}
+}
+function sendView(r,p){
+  r.wire.send(p.peer,{op:'view',me:p.id,rev:r.rev,at:Date.now(),view:roomView(r.state,p.id)});
+}
+function publish(r){
+  r.rev++;
+  const last=r.view?.seq;
+  r.view=roomView(r.state,'p0');
+  if(last!==r.view.seq)resetTurn(r);
+  remember(r);paintRoom(last!==r.view.seq);
+  if(!r.batch)r.batch=setTimeout(()=>{
+    r.batch=null;
+    if(room!==r)return;
+    for(const p of r.state.players)if(p.peer&&p.online)sendView(r,p);
+  },75);
+}
+function refreshLobby(){
+  const r=room;
+  if(!r?.hosting||r.state.phase!=='lobby')return;
+  r.state.settings=lobbySettings(r.state.settings.spies);
+  publish(r);
+}
+function playAction(r,action,actor){
+  const changed=roomEngine(r.state,action,actor,{draw:()=>draw(selectedPacks()),now:Date.now()});
+  if(changed)publish(r);
+  return changed;
+}
+function hostReceive(r,peer,data){
+  const s=r.state;
+  let p=s.players.find(p=>p.peer===peer);
+  if(data.op==='leave'){
+    if(!p)return;
+    if(s.phase==='lobby')s.players=s.players.filter(x=>x!==p);
+    else p.online=false;
+    publish(r);return;
+  }
+  if(!p&&data.op==='join'){
+    const name=aliasClean(data.name);
+    const reject=reason=>r.wire.send(peer,{op:'error',reason});
+    if(s.phase!=='lobby')return reject('A match is in progress. Ask the host to return to the lobby.');
+    if(!name||s.players.some(x=>x.name.toLowerCase()===name.toLowerCase()))return reject('That nickname is taken. Try another one.');
+    p={id:'p'+(++r.serial),name,score:0,online:true,peer,last:Date.now()};
+    s.players.push(p);publish(r);return;
+  }
+  if(!p)return;
+  p.last=Date.now();
+  const back=!p.online;p.online=true;
+  if(data.op==='action'&&playAction(r,data.action,p.id))return;
+  if(back)publish(r);
+  else if(data.op==='action'||data.rev!==r.rev)sendView(r,p);
+  else r.wire.send(peer,{op:'pong',at:Date.now()});
+}
+function resetTurn(r){
+  r.shown=false;r.picks=[];r.waiting=null;
+  if(r.view?.phase==='result')sound('win');
+  if(r.view?.phase==='cards')sound('start');
+}
+function guestReceive(r,data){
+  r.lastReply=Date.now();
+  if(data.op==='error'||data.op==='closed'){
+    r.error=data.reason||'The host closed the room.';r.view=null;r.shown=false;
+    r.wire.close();clearInterval(r.interval);closeSheet();paintRoom(true);return;
+  }
+  if(data.op!=='view'||!data.view||data.rev<r.rev)return;
+  const old=r.view;
+  r.me=data.me;r.rev=data.rev;r.view=data.view;r.clockDelta=data.at-Date.now();
+  const changed=!old||r.view.seq!==old.seq;
+  if(changed)resetTurn(r);
+  if(r.waiting&&(r.view.ready.includes(r.me)||r.view.voted.includes(r.me)))r.waiting=null;
+  if(!changed&&r.shown&&r.view.phase==='cards')return;
+  paintRoom(changed);
+}
+function issue(type,ids=[]){
+  const r=room;
+  if(!r?.view||!r.linked||r.waiting)return;
+  const action={type,ids:ids.slice(),seq:r.view.seq};
+  if(r.hosting){
+    if(!playAction(r,action,'p0'))notice('Waiting for the other phones. Check who is connected.');
+  }else{
+    r.shown=false;r.waiting={action,sent:Date.now()};
+    r.wire.send(null,{op:'action',action});paintRoom();
+  }
+}
+function askLeave(){
+  const host=room.hosting,playing=room.view&&room.view.phase!=='lobby';
+  if(room.error||!room.view)return endRoom();
+  openSheet('exitRoom',host?'Close the room?':'Leave the room?',`<div class="scroll"><p>${host?'Closing disconnects everyone. Returning to the lobby keeps the group together and resets the scores.':'You can rejoin with this code when the host is back in the lobby.'}</p></div>`,playBtn('close','Stay in room','')+(host&&playing?'<button class="link" data-do="net-lobby">Return to lobby</button>':'')+`<button class="link danger" data-do="net-exit">${host?'Close for everyone':'Leave room'}</button>`);
+}
+function endRoom(send=true){
+  const r=room;
+  if(!r)return;
+  clearInterval(r.interval);clearTimeout(r.batch);
+  r.wake?.release().catch(()=>{});
+  if(send&&r.wire&&!r.error){
+    if(r.hosting){for(const p of r.state.players)if(p.peer)r.wire.send(p.peer,{op:'closed'})}
+    else r.wire.send(null,{op:'leave'});
+    setTimeout(()=>r.wire.close(),500+35*(r.state?.players.length||1));
+  }else r.wire?.close();
+  room=null;
+  try{sessionStorage.removeItem('imp.live2')}catch{}
+  clearRoomURL();closeSheet();homeMode=r.hosting?'host':'join';inviteCode=r.hosting?'':r.code;screen('setup');
+}
+function roster(v){
+  return `<div class="roster">${v.players.map(p=>`<div class="member">
+    <span class="presence ${p.online?'here':''}" aria-label="${p.online?'Connected':'Offline'}"></span>
+    <b>${clean(p.name)}${p.id===room.me?' (you)':''}</b>
+    <small>${p.id==='p0'?'Host':p.online?'Joined':'Offline'}</small>
+    ${room.hosting&&p.id!=='p0'?`<button data-do="net-remove" data-pid="${p.id}" aria-label="Remove ${clean(p.name)}">${icon('x',17)}</button>`:''}
+  </div>`).join('')}</div>`;
+}
+function lobbyUI(r,v){
+  const s=v.settings,n=v.players.length;
+  const info=`<div class="rule-chips"><span>${ruleSummary(s)}</span><span>${s.spies} imposter${s.spies>1?'s':''}</span><span>Hints ${s.hints?'on':'off'}</span>${s.twists?'<span>Twists on</span>':''}</div>`;
+  const invite=r.hosting?`<div class="invite"><div class="qr">${r.qr}</div><div>
+    <div class="kicker">Room code</div><h2>${codeFormat(r.code)}</h2>
+    <button class="link-button" data-do="net-share">Share invite</button>
+    <button class="link copy-invite" data-do="net-copy">Copy link</button></div></div>
+    <p class="fine">Scan with a phone camera or enter the code in Join room. Keep this host tab open.</p>`:
+    `<div class="kicker">Room ${codeFormat(r.code)}</div><h2>You’re in!</h2><p>Waiting for ${clean(v.players[0].name)} to start.</p>`;
+  const disabled=n<3||!v.players.every(p=>p.online)||s.spies*2>=n||!r.linked;
+  const label=n<3?'Need '+(3-n)+' more player'+(n===1?'s':''):s.spies*2>=n?'Reduce imposters or add players':!v.players.every(p=>p.online)?'Waiting for connections':'Start match';
+  return `<section class="panel room-lobby">${invite}
+    <h3>Players (${n})</h3>${roster(v)}
+    ${r.hosting?'<div class="host-rules">'+categoryControl()+optionsControl(s)+'</div>':'<h3>'+clean(s.category)+'</h3>'}
+    ${info}</section>${r.hosting?playBtn('net-start',label,disabled?'':'play',disabled?'disabled':''):secondary('quit','Leave room')}`;
+}
+function nameOf(v,id){
+  return clean(v.players.find(p=>p.id===id)?.name||'Player');
+}
+function roundLabel(v){
+  return `<div class="kicker">Round ${v.num} of ${v.settings.rounds}${v.phase==='clues'?' · Lap '+v.lap:''}</div>`;
+}
+function waitingFor(v,list){
+  const waiting=v.players.filter(p=>!list.includes(p.id));
+  return `<h3>${list.length} of ${v.players.length} ${v.phase==='cards'?'ready':'voted'}</h3>
+    <p>${waiting.length?'Waiting for '+waiting.map(p=>clean(p.name)+(p.online?'':' (offline)')).join(', '):'Everyone is ready.'}</p>`;
+}
+function offlineNote(v){
+  const absent=v.players.filter(p=>!p.online);
+  if(!absent.length)return '';
+  return `<p class="offline">Offline · ${absent.map(p=>clean(p.name)).join(', ')}. Reopen the original game tab to reconnect.</p>`;
+}
+function cardsUI(r,v){
+  if(r.waiting||v.ready.includes(r.me)){
+    return `<section class="panel round">${roundLabel(v)}${icon('card',64)}
+      <h2>${r.waiting?'Checking in…':'Card hidden'}</h2>${waitingFor(v,v.ready)}</section>`+
+      (r.hosting&&v.players.every(p=>!p.online||v.ready.includes(p.id))?playBtn('net-skip','Skip offline players',''):'');
+  }
+  const {spy,text}=v.card;
+  const hidden=`<h2>${nameOf(v,r.me)}, you’re up!</h2><div class="back-card"><i>?</i></div><p>Look at your own screen and keep your role secret.</p>`;
+  const front=`<h2>${spy?'You’re an imposter!':'You’re a player!'}</h2>
+    <div class="category">${clean(v.emoji)} ${clean(v.cat)}</div>
+    <div class="reveal"><div class="kicker">${spy?(v.settings.hints?'Your hint':'No hint'):'Secret word'}</div>
+    <strong>${clean(text)||'???'}</strong></div>
+    <p>${spy?'Listen closely and blend in.':'Keep the word to yourself.'}</p>`;
+  return `<div class="panel identity private">${roundLabel(v)}${r.shown?front:hidden}</div>`+
+    (r.shown?playBtn('net-ready','Hide & ready','lock'):playBtn('net-show','Reveal my card','eye'));
+}
+function cluesUI(r,v){
+  const last=v.lap>=v.settings.laps;
+  return `<section class="panel round">${roundLabel(v)}
+    <h2>${v.twist?'Here’s the twist!':'Your turn to talk'}</h2>
+    <div class="category">${clean(v.emoji)} ${clean(v.cat)}</div>
+    ${clueInfo(v.twist,v.deadline?v.deadline-r.clockDelta:0)}
+    <ol class="lineup">${v.order.map((id,i)=>`<li><b>${i+1}</b><span>${nameOf(v,id)}${id===r.me?' (you)':''}</span></li>`).join('')}</ol>
+    ${offlineNote(v)}
+    ${r.hosting?'':'<p class="fine">The host moves everyone on together.</p>'}
+    </section>${r.hosting?playBtn('net-advance',last?'Time to vote':'Next clue lap','')+(last?secondary('net-again','Extra clue lap'):''):''}`;
+}
+function voteUI(r,v){
+  const tie=v.phase==='tie',n=tie?v.tie.need:v.settings.spies;
+  if(tie&&!r.hosting){
+    return `<section class="panel round">${roundLabel(v)}<h2>It’s a tie!</h2><p>${v.tie.ids.map(id=>nameOf(v,id)).join(', ')}</p>
+      <p>Point together to break the tie, or let the host start another clue lap.</p></section>`;
+  }
+  if(r.waiting||v.voted.includes(r.me)){
+    return `<section class="panel round">${roundLabel(v)}${icon('vote',64)}<h2>${r.waiting?'Sending vote…':'Vote locked in'}</h2>${waitingFor(v,v.voted)}</section>`+
+      (r.hosting&&v.players.every(p=>!p.online||v.voted.includes(p.id))?playBtn('net-finish','Count votes so far',''):'');
+  }
+  const ids=tie?v.tie.ids:v.players.filter(p=>p.id!==r.me).map(p=>p.id);
+  return `<section class="panel round">${roundLabel(v)}
+    <h2>${tie?'Break the tie':'Who’s bluffing?'}</h2>
+    <p>${tie?'Point together, then pick '+n+' from the tied players.':'Pick '+n+(n===1?' suspect':' suspects')+' on your own phone. Votes are private.'}</p>
+    <div class="votes">${ids.map(id=>`<button data-do="net-pick" data-pid="${id}" aria-pressed="${r.picks.includes(id)}"><i>${icon('check',16)}</i><span>${nameOf(v,id)}</span></button>`).join('')}</div>
+    <b class="tally" aria-live="polite">${r.picks.length} of ${n} selected</b>
+    </section>${playBtn(tie?'net-tieBreak':'net-vote',tie?'Reveal results':'Lock in vote','check',r.picks.length===n?'':'disabled')}
+    ${tie?secondary('net-again','Give more clues & revote'):''}`;
+}
+function resultsUI(r,v){
+  const a=v.result,final=v.num>=v.settings.rounds,canGo=v.players.every(p=>p.online);
+  return `<section class="panel round result-card">${roundLabel(v)}${icon(a.win?'trophy':'spy',54)}
+    <h2>${a.win?'Players win!':a.spies.length===1?'Imposter wins!':'Imposters win!'}</h2>
+    <div class="reveal"><div class="kicker">${a.spies.length===1?'The imposter':'The imposters'}</div>
+      <strong>${a.spies.map(id=>nameOf(v,id)).join(', ')}</strong></div>
+    <div class="summary"><div>Secret word<b>${clean(a.word)}</b></div>
+      ${v.settings.hints?`<div>Hint<b>${clean(a.hint)}</b></div>`:''}
+      <div>Group vote<b>${a.suspects.map(id=>nameOf(v,id)).join(', ')}</b></div>
+    </div>${scoreboard(v.players,final)}${offlineNote(v)}
+    ${!r.hosting?'<p class="fine">Waiting for the host.</p>':''}
+  </section>${r.hosting?playBtn(final?'net-rematch':'net-next',final?'Play again':'Next round',final?'repeat':'play',canGo?'':'disabled')+secondary(final?'net-lobby':'quit','Back to lobby'):''}`;
+}
+function paintRoom(focus=false){
+  const r=room;if(!r)return;
+  const v=r.view;
+  let ui;
+  if(r.error)ui=`<section class="panel round"><h2>Room unavailable</h2><p>${clean(r.error)}</p></section>${playBtn('net-exit','Back','')}`;
+  else if(!r.linked||!v){
+    ui=`<section class="panel round">${icon('players',60)}
+      <h2>${r.slow?'Still connecting…':r.hosting?'Opening room…':'Finding your host…'}</h2>
+      <div class="kicker">${codeFormat(r.code)}</div>
+      <p>${r.hosting?'Checking the connection. Keep this tab open.':'Check the code and make sure the host has the game open.'}</p>
+      ${r.slow?'<p>Check your internet or try a different network.</p>':''}</section>${r.slow?playBtn('net-retry','Reconnect','repeat'):''}${secondary('net-exit','Cancel')}`;
+  }else ui=({lobby:lobbyUI,cards:cardsUI,clues:cluesUI,vote:voteUI,tie:voteUI,result:resultsUI})[v.phase](r,v);
+  if(!focus&&ui===r.lastDraw)return;
+  const before=$('.roster')?.scrollTop;
+  r.lastDraw=ui;main.className='room '+(v?.phase||'connecting');main.innerHTML=ui;
+  if(before&&$('.roster'))$('.roster').scrollTop=before;
+  if(focus){main.focus({preventScroll:true});window.scrollTo(0,0)}
+}
+async function shareRoom(share){
+  const url=room.invite;
+  if(share&&navigator.share){
+    try{await navigator.share({title:'Imposter',text:'Join my Imposter game',url});return}
+    catch(e){if(e.name==='AbortError')return}
+  }
+  try{await navigator.clipboard.writeText(url);notice('Invite link copied')}
+  catch{
+    openSheet('link','Invite link',`<div class="scroll"><p>Select and copy this link.</p><input class="copy-url" readonly value="${clean(url)}"></div>`,playBtn('close','Done','check'));
+    $('.copy-url').select();
+  }
+}
+function roomAction(b){
+  const op=b.dataset.do.slice(4),id=b.dataset.pid;
+  if(op==='connect')return connectForm();
+  const r=room;if(!r)return;
+  const v=r.view;
+  if(op==='exit')return endRoom();
+  if(op==='retry'){r.created=Date.now();r.slow=false;r.wire.reconnect();paintRoom();return}
+  if(op==='copy'||op==='share')return shareRoom(op==='share');
+  if(op==='lobby'){closeSheet();return issue('lobby')}
+  if(op==='remove'&&r.hosting){
+    const p=r.state.players.find(p=>p.id===id);
+    if(!p?.peer)return;
+    openSheet('remove','Remove player?',`<div class="scroll"><p>Remove ${clean(p.name)} from the lobby?</p></div>`,
+      playBtn('net-kick','Remove player','',`data-pid="${id}"`)+'<button class="link" data-do="close">Cancel</button>');return;
+  }
+  if(op==='kick'&&r.hosting&&v.phase==='lobby'){
+    const p=r.state.players.find(p=>p.id===id);closeSheet();if(!p?.peer)return;
+    r.state.players=r.state.players.filter(q=>q!==p);
+    r.wire.send(p.peer,{op:'error',reason:'The host removed you from this lobby.'});
+    publish(r);return;
+  }
+  if(op==='show'){r.shown=true;paintRoom(true);return}
+  if(op==='pick'){
+    const need=v.tie?.need||v.settings.spies;
+    if(r.picks.includes(id))r.picks=r.picks.filter(x=>x!==id);
+    else if(need===1)r.picks=[id];
+    else if(r.picks.length<need)r.picks.push(id);
+    else return notice('Deselect a player to change your vote.');
+    main.querySelectorAll('[data-do=net-pick]').forEach(el=>el.setAttribute('aria-pressed',r.picks.includes(el.dataset.pid)));
+    $('.tally').textContent=r.picks.length+' of '+need+' selected';
+    main.querySelector('.primary').disabled=r.picks.length!==need;return;
+  }
+  issue(op,r.picks);
+}
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&room){
+    wakeHost();
+    if(!room.hosting)syncGuest(room,true);
+  }
+});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&e.target.matches('#alias,#roomKey')){
+    if(e.target.id==='alias'&&$('#roomKey')&&!$('#roomKey').value)$('#roomKey').focus();
+    else connectForm();
+  }
+});
+window.addEventListener('hashchange',()=>{
+  if(!room&&mode==='setup')initJoin();
+});

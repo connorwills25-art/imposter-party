@@ -7,6 +7,7 @@ const range=n=>Array.from({length:n},(_,i)=>i);
 const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem('imp.v1.'+key))??fallback}catch{return fallback}};
 const save=(key,value)=>{try{localStorage.setItem('imp.v1.'+key,JSON.stringify(value));return true}catch{return false}};
 let prefs=read('options',{size:6,spies:1,hints:true,names:[],selected:null,sound:true});
+prefs={rounds:3,laps:1,twists:false,seconds:0,...prefs};
 let custom=read('custom',[]), historyWords=read('used',[]), used=new Set(historyWords);
 let round=null, mode='setup', modal='', selections, filter='', search='', editId=null, audio, tipTimer;
 const allPacks=()=>[...custom,...PACKS];
@@ -69,7 +70,9 @@ function draw(pool){
   used.add(norm(word));historyWords=[...used];save('used',historyWords);
   return {word,hint,cat:choice.pack.name,emoji:choice.pack.icon};
 }
-function begin(){
+function begin(next=false){
+  if(!next)localMatch={num:0,players:people().map(i=>({name:prefs.names[i]||'Player '+(i+1),score:0}))};
+  localMatch.num++;
   const deal=shuffle(people(),[round?.deal]);
   const order=shuffle(people(),[deal,round?.order]);
   const spies=shuffle(people()).slice(0,prefs.spies);
@@ -95,22 +98,19 @@ function stepper(key,value,min,max,label){
   return `<div class="stepper"><button aria-label="Fewer ${label}" data-do="step" data-key="${key}" data-delta="-1" ${value<=min?'disabled':''}>${icon('minus',21)}</button><strong aria-live="polite">${value}</strong><button aria-label="More ${label}" data-do="step" data-key="${key}" data-delta="1" ${value>=max?'disabled':''}>${icon('plus',21)}</button></div>`;
 }
 function setup(){
-  const selected=selectedPacks(), n=selected.length, words=selected.reduce((s,p)=>s+p.words.length,0);
-  const title=n===allPacks().length?'All '+n:n===1?selected[0].name:n+' selected';
   const named=people().some(i=>prefs.names[i]);
-  return `<div class="setup-inner">
-  <h1><img class="logo" alt="Imposter" src="logo.svg"></h1>
-  <section aria-label="Game settings" class="panel settings">
+  const local=`<section aria-label="Game settings" class="panel settings">
     <div class="row"><button class="label" data-do="names">${icon('players',42)}<span>Players<small class="edit">${named?'Edit names':'Add names'} ${icon('edit',14)}</small></span></button>
       ${stepper('size',prefs.size,3,20,'players')}</div>
     <div class="row"><div class="label">${icon('spy',42)}Imposters</div>
       ${stepper('spies',prefs.spies,1,maxSpies(),'imposters')}</div>
-    <button class="row" data-do="packs"><span class="label">${icon('packs',42)}<span>Categories<small>${count(words)} ${words===1?'word':'words'}</small></span></span>
-      <span class="select-value"><b>${clean(title)}</b>${icon('chev',18)}</span></button>
-    <button class="row" data-do="hint" role="switch" aria-checked="${prefs.hints}"><span class="label">${icon('hint',42)}Imposter hint</span><span class="switch"><i>${prefs.hints?icon('check',16):''}</i></span></button>
-  </section>
-  ${playBtn('start','Start game')}
-  </div>`;
+    ${categoryControl()}${optionsControl(prefs)}
+    ${switchControl('twists','Twist cards','',prefs.twists,twistIcon())}
+  </section>${playBtn('start','Start game')}`;
+  return `<div class="setup-inner">
+    <h1><img class="logo" alt="Imposter" src="logo.svg"></h1>
+    ${primaryMenu()}${homeMode==='local'?local:roomForm()}
+    </div>`;
 }
 function change(key,delta){
   if(key==='size')prefs.size=Math.min(20,Math.max(3,prefs.size+delta));
@@ -126,7 +126,7 @@ function change(key,delta){
   });
 }
 function progress(){
-  return `<div class="progress"><strong>Card ${round.turn+1} of ${prefs.size}</strong><span><i style="width:${100*(round.turn+1)/prefs.size}%"></i></span></div>`;
+  return `<div class="progress"><strong>Round ${localMatch.num}/${prefs.rounds} · Card ${round.turn+1}/${prefs.size}</strong><span><i style="width:${100*(round.turn+1)/prefs.size}%"></i></span></div>`;
 }
 function pass(){
   const initial=round.turn===0&&people().some(i=>!prefs.names[i]);
@@ -151,12 +151,11 @@ function secret(){
 function categoryLine(){return `<div class="category">${round.emoji} ${clean(round.cat)}</div>`}
 function clues(){
   return `<section class="panel round">
-    <div class="kicker">Clue round ${round.lap}</div>
-    <h2>Give one clue each</h2>
-    ${categoryLine()}
-    <p>Go in this order. Don’t say the secret word or repeat a clue.</p>
+    <div class="kicker">Round ${localMatch.num} of ${prefs.rounds} · Lap ${round.lap}</div>
+    <h2>${round.twist?'Here’s the twist!':'Your turn to talk'}</h2>
+    ${categoryLine()}${clueInfo(round.twist,round.deadline)}
     <ol class="lineup">${round.order.map((i,j)=>`<li><b>${j+1}</b><span>${player(i)}</span></li>`).join('')}</ol>
-  </section>${playBtn('toVote','Time to vote','')}${secondary('again','Another clue round')}`;
+  </section>${round.lap<prefs.laps?playBtn('again','Next clue lap','repeat'):playBtn('toVote','Time to vote','')+secondary('again','Extra clue lap')}`;
 }
 function vote(){
   const n=prefs.spies;
@@ -164,7 +163,7 @@ function vote(){
     <p>Point at the same time. Select the ${n===1?'person':n+' people'} with the most votes. If tied, take another clue round.</p>
     <div class="votes">${people().map(i=>`<button data-do="pick" aria-pressed="false" data-id="${i}"><i>${icon('check',16)}</i><span>${player(i)}</span></button>`).join('')}</div>
     <b class="tally" aria-live="polite">0 of ${n} selected</b></section>
-    ${playBtn('reveal','Reveal results','eye','disabled')}${secondary('again','Another clue round')}`;
+    ${playBtn('reveal','Reveal results','eye','disabled')}${secondary('again','Extra clue lap')}`;
 }
 function pick(i){
   const v=round.votes;
@@ -177,9 +176,10 @@ function pick(i){
   $('[data-do=reveal]').disabled=v.length!==prefs.spies;
 }
 function result(){
+  const final=localMatch.num>=prefs.rounds;
   const hits=round.spies.filter(i=>round.votes.includes(i)).length, win=hits===prefs.spies;
   return `<section class="panel round result-card">
-    ${icon(win?'trophy':'spy',74)}
+    <div class="kicker">Round ${localMatch.num} of ${prefs.rounds}</div>${icon(win?'trophy':'spy',54)}
     <h2>${win?'Players win!':prefs.spies===1?'Imposter wins!':'Imposters win!'}</h2>
     <p>${prefs.spies===1?(win?'You caught the imposter.':'The imposter got away!'):'You caught '+hits+' of '+prefs.spies+' imposters.'}</p>
     <div class="reveal"><div class="kicker">${prefs.spies===1?'The imposter':'The imposters'}</div>
@@ -187,7 +187,7 @@ function result(){
     <div class="summary"><div>Secret word<b>${clean(round.word)}</b></div>
     ${prefs.hints?`<div>Hint<b>${clean(round.hint)}</b></div>`:''}
     <div>Group vote<b>${round.votes.map(player).join(', ')}</b></div></div>
-    </section>${playBtn('start','Play again','repeat')}${secondary('home','Game settings')}`;
+    ${scoreboard(localMatch.players,final)}</section>${final?playBtn('start','Play again','repeat'):playBtn('next','Next round','play')}${secondary('home',final?'Game settings':'End match')}`;
 }
 
 // Secondary screens share a native modal so focus stays within the active controls.
@@ -203,10 +203,10 @@ function dismiss(){if(modal==='custom')return categorySheet();closeSheet()}
 function help(){
   const rule=(ico,label,text)=>`<div>${icon(ico,42)}<div><h3>${label}</h3><p>${text}</p></div></div>`;
   openSheet('help','How to play',`<div class="scroll instructions">
-    ${rule('players','Choose your crew','Play with 3–20 people. Add names or agree on player numbers. Choose one or more categories.')}
-    ${rule('card','Pass the phone','Look at your card in private, then hide it. Everyone gets the category. Players see the same word. Imposters get a one-word hint if hints are on.')}
-    ${rule('chat','Give a clue','Follow the shuffled order. Say one related word each, without naming the answer. If you’re an imposter, bluff your way through.')}
-    ${rule('vote','Find the imposters','Discuss, then point to your suspects together. Tap the top suspects to check. Catch every imposter to win. If anyone slips through, the imposters win.')}
+    ${rule('players','Choose how to play','Pass one phone between 3–20 friends, or host a room. Friends join with the QR, link or code. Keep the host tab open. Everyone gives clues out loud.')}
+    ${rule('card','Read your card','Check your role in private and hide it. Players see the same word. Imposters see the category and can get a one-word hint.')}
+    ${rule('chat','Bluff your way through','Give a clue in the order shown. Never say the secret. Switch on twist cards for a surprise rule each time around. The optional timer is a guide.')}
+    ${rule('vote','Vote and score','On one phone, point together and tap the group’s suspects. In a room, vote privately on your screen. Catch every imposter or the imposters win. Winners earn one point each per round.')}
     </div>`,playBtn('close','Got it','check'))
 }
 function names(){
@@ -265,7 +265,7 @@ function selectPack(id){
 }
 function apply(){
   if(!selections.size)return;
-  prefs.selected=selections.size===allPacks().length?null:[...selections];saveOptions();closeSheet();screen('setup');
+  prefs.selected=selections.size===allPacks().length?null:[...selections];saveOptions();closeSheet();refreshSettings();
 }
 function customSheet(id){
   editId=id||null;
@@ -305,16 +305,20 @@ function deletePack(b){
   custom=next;selections.delete(editId);
   if(prefs.selected)prefs.selected=prefs.selected.filter(id=>id!==editId);
   if(!prefs.selected?.length)prefs.selected=null;
-  saveOptions();main.innerHTML=setup();categorySheet();
+  saveOptions();refreshSettings();categorySheet();
 }
 function cover(){
   if(mode==='secret')screen('pass');
+  if(room?.shown){room.shown=false;paintRoom()}
 }
 let protectedUntil=0;
 function handle(b){
   const {do:action,key,delta,id,pack}=b.dataset;
   if((action==='show'||action==='pass')&&performance.now()<protectedUntil)return;
   if(action!=='sound')sound(action==='start'?'start':action==='reveal'?'win':'click');
+  if(['rules','tab','twists','ruleStep','time','rHints','rTwists','resetRules','rulesDone'].includes(action))return handleRules(b);
+  if(action.startsWith('net-'))return roomAction(b);
+  if(room&&action==='quit'){cover();return askLeave()}
   switch(action){
     case 'sound':prefs.sound=!prefs.sound;saveOptions();header();sound();break;
     case 'help':cover();help();break;
@@ -334,19 +338,21 @@ function handle(b){
     case 'savePack':savePack();break;
     case 'deletePack':deletePack(b);break;
     case 'apply':apply();break;
+    case 'next':begin(true);protectedUntil=performance.now()+400;break;
     case 'start':begin();protectedUntil=performance.now()+400;break;
     case 'show':screen('secret');protectedUntil=performance.now()+380;break;
     case 'pass':
-      screen(++round.turn===prefs.size?'clues':'pass');
+      if(++round.turn===prefs.size)setLocalClues();else screen('pass');
       protectedUntil=performance.now()+520;break;
-    case 'again':round.order=shuffle(people(),[round.order]);round.votes=[];round.lap++;screen('clues');break;
+    case 'again':localNext();break;
     case 'toVote':screen('vote');break;
     case 'pick':pick(+id);break;
-    case 'reveal':if(round.votes.length===prefs.spies)screen('result');break;
+    case 'reveal':if(round.votes.length===prefs.spies)localFinish();break;
     case 'quit':
-      if(mode==='result'){screen('setup');return}
-      cover();openSheet('quit','Leave round?',`<div class="scroll"><p>You’ll return to game settings and lose this round.</p></div>`,playBtn('close','Keep playing','')+'<button class="link danger" data-do="home">Leave round</button>');break;
-    case 'home':closeSheet();screen('setup');break;
+      if(mode==='result'){handle({dataset:{do:'home'}});return}
+      cover();openSheet('quit','Leave round?',`<div class="scroll"><p>You’ll return to game settings and reset the match scores.</p></div>`,playBtn('close','Keep playing','')+'<button class="link danger" data-do="home">Leave round</button>');break;
+    case 'home':if(mode==='result'&&localMatch.num<prefs.rounds){openSheet('end','End match?','<div class="scroll"><p>Your scores will reset.</p></div>',playBtn('close','Keep playing','')+'<button class="link danger" data-do="end">End match</button>');break}
+    case 'end':closeSheet();screen('setup');break;
   }
 }
 document.addEventListener('click',e=>{
@@ -365,4 +371,7 @@ sheet.addEventListener('keydown',e=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)cover()});
 window.addEventListener('blur',cover);
 window.addEventListener('pagehide',cover);
-screen('setup');
+if(typeof location!=='undefined'){
+  setInterval(tickClock,250);
+  initJoin();
+}else screen('setup');
