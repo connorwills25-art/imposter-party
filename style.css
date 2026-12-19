@@ -489,3 +489,24 @@ header:has(.mini) .mini{left:calc(50% - 26px)}
  .host-rules [data-do=net-typed] .label{font-size:1.1rem}
  .score-scroll .earned{font-size:.78rem}
 }
+
+/* Two-player setup, detective call and guess review */
+.duel-intro{gap:clamp(8px,3vw,14px);padding:6px 0;color:var(--violet)}
+.duel-intro>span{flex:1;font:clamp(1.05rem,4.8vw,1.36rem)/1.18 var(--round)}
+.duel-intro small{display:block;font:400 .87rem/1.25 Rubik,sans-serif;color:var(--grey);margin-top:3px}
+.duel-intro>svg:first-child{width:clamp(32px,10vw,42px)}
+.room-lobby .duel-intro{min-height:60px;padding:7px 10px;background:#fff1bb;border:2px solid #edcf61;border-radius:15px}
+.room-lobby .duel-intro>span{font-size:1.1rem}
+.room-lobby .duel-intro>svg:first-child{width:34px}
+.duel-choice+.primary+.primary{background:var(--paper);box-shadow:0 var(--lift) var(--ink),inset 0 4px white,inset 0 -6px #eedfce}
+.duel-choice+.primary+.primary:active{box-shadow:0 1px var(--ink),inset 0 -3px #eedfce}
+.duel-choice .poll-player,.duel-choice p{overflow-wrap:anywhere}
+.review-guess{margin:8px auto 0;border:2px dashed #b99de9;border-radius:14px;padding:9px 17px;min-height:44px}
+.approval p{margin:0 0 12px;overflow-wrap:anywhere}
+.approval b{display:block;color:var(--ink);font-size:1.15rem}
+.approval+.sheet-foot .secondary{color:var(--violet);text-shadow:none;margin-top:10px}
+@media(max-width:358px){
+ .duel-intro small{font-size:.79rem}
+ .duel-intro>svg:first-child{width:29px}
+ .room-lobby .duel-intro{padding:6px}
+}

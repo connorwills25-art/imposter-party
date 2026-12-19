@@ -19,7 +19,7 @@ const allPacks=()=>[...custom,...PACKS];
 const selectedPacks=()=>allPacks().filter(p=>!prefs.selected||prefs.selected.includes(p.id));
 if(!selectedPacks().length)prefs.selected=null;
 const people=()=>range(prefs.size);
-const maxSpies=()=>Math.floor((prefs.size-1)/2);
+const maxSpies=()=>Math.max(1,Math.floor((prefs.size-1)/2));
 const player=i=>clean(prefs.names[i]||'Player '+(i+1));
 const saveOptions=()=>save('options',prefs);
 const playBtn=(action,label,ico='play',attr='')=>`<button class="primary" data-do="${action}" ${attr}>${ico?icon(ico,25):''}${label}</button>`;
@@ -78,11 +78,13 @@ function draw(pool){
 function begin(next=false){
   if(!next)localMatch={num:0,players:currentTeam()};
   localMatch.num++;
-  const deal=shuffle(people(),[round?.deal]);
-  const order=shuffle(people(),[deal,round?.order]);
-  const spies=drawSpies(people(),prefs.spies);
+  const duel=prefs.size===2;
+  // With two players, excluding both possible orders could loop forever.
+  const deal=shuffle(people(),duel?[]:[round?.deal]);
+  const order=shuffle(people(),duel?[]:[deal,round?.order]);
+  const roles=duel?drawDuel(people()):{spies:drawSpies(people(),prefs.spies)};
   saveLocalPoints();
-  round={deal,order,spies,turn:0,lap:1,votes:[],voter:0,correct:[],counts:people().map(()=>0),...draw(selectedPacks())};
+  round={deal,order,...roles,turn:0,lap:1,votes:[],voter:0,correct:[],counts:people().map(()=>0),...draw(selectedPacks())};
   screen('pass');
 }
 function header(){
@@ -109,27 +111,32 @@ function setup(){
   const named=people().some(i=>prefs.names[i]);
   const local=`<section aria-label="Game settings" class="panel settings">
     <div class="row"><button class="label" data-do="names">${icon('players',42)}<span>Players<small class="edit">${named?'Edit names':'Add names'} ${icon('edit',14)}</small></span></button>
-      ${stepper('size',prefs.size,3,20,'players')}</div>
-    <div class="row"><div class="label">${icon('spy',42)}Imposters</div>
-      ${stepper('spies',prefs.spies,1,maxSpies(),'imposters')}</div>
+      ${stepper('size',prefs.size,2,20,'players')}</div>
+    ${prefs.size===2?duelIntro():`<div class="row"><div class="label">${icon('spy',42)}Imposters</div>
+      ${stepper('spies',prefs.spies,1,maxSpies(),'imposters')}</div>`}
     ${categoryControl()}${optionsControl(prefs)}
     ${switchControl('twists','Twist cards','',prefs.twists,twistIcon())}
-  </section>${playBtn('start','Start game')}`;
+  </section>${playBtn('start',prefs.size===2?'Start duel':'Start game')}`;
   return `<div class="setup-inner">
     <h1><img class="logo" alt="Imposter" src="logo.svg"></h1>
     ${primaryMenu()}${homeMode==='local'?local:roomForm()}
     </div>`;
 }
 function change(key,delta){
-  if(key==='size')prefs.size=Math.min(20,Math.max(3,prefs.size+delta));
+  const wasDuel=prefs.size===2;
+  if(key==='size')prefs.size=Math.min(20,Math.max(2,prefs.size+delta));
   prefs.spies=Math.max(1,Math.min(maxSpies(),prefs.spies+(key==='spies'?delta:0)));
   saveOptions();
+  if(wasDuel||prefs.size===2){
+    main.innerHTML=setup();
+    return;
+  }
   const steppers=main.querySelectorAll('.stepper');
   if(key==='size')main.querySelector('.edit').firstChild.textContent=people().some(i=>prefs.names[i])?'Edit names ':'Add names ';
   ['size','spies'].forEach((k,i)=>{
     const group=steppers[i];
     group.querySelector('strong').textContent=prefs[k];
-    group.firstElementChild.disabled=prefs[k]<=(i?1:3);
+    group.firstElementChild.disabled=prefs[k]<=(i?1:2);
     group.lastElementChild.disabled=prefs[k]>=(i?maxSpies():20);
   });
 }
@@ -146,7 +153,11 @@ function pass(){
     </div>${playBtn('show','Reveal my card','eye')}`;
 }
 function secret(){
-  const spy=round.spies.includes(round.deal[round.turn]);
+  const id=round.deal[round.turn],spy=round.spies.includes(id);
+  if(prefs.size===2)return `${progress()}<div class="panel identity private">
+    <div class="kicker">${player(id)}</div>
+    ${duelCard(id===round.detective,spy,spy?(prefs.hints?round.hint:''):round.word,round.cat,round.emoji)}
+    </div>${playBtn('pass',round.turn===1?'Hide & start clues':'Hide & pass','lock')}`;
   return `${progress()}<div class="panel identity private">
     <div class="kicker">${player(round.deal[round.turn])}</div>
     <h2>${spy?'You’re an imposter!':'You’re a player!'}</h2>
@@ -166,6 +177,7 @@ function choice(){
   return pollScreen(prefs,localMatch.num,round.lap,player(round.order[round.turn]));
 }
 function vote(){
+  if(prefs.size===2)return duelDecision(roundTitle(prefs,localMatch.num,round.lap),player(round.detective),player(1-round.detective));
   const n=prefs.spies,id=round.order[round.voter];
   const progress=`<div class="progress"><strong>Vote ${round.voter+1} of ${prefs.size}</strong><span><i style="width:${100*(round.voter+1)/prefs.size}%"></i></span></div>`;
   return `${progress}<section class="panel round">${roundTitle(prefs,localMatch.num,round.lap)}
@@ -204,14 +216,16 @@ function openSheet(key,title,content,footer=''){
 function closeSheet(){sheet.close();modal=''}
 function dismiss(){if(modal==='custom')return categorySheet();closeSheet()}
 function help(){
+  if(room?.view?.players.length===2||(!room&&homeMode==='local'&&prefs.size===2))return duelInfo();
   const rule=(ico,label,text)=>`<div>${icon(ico,42)}<div><h3>${label}</h3><p>${text}</p></div></div>`;
   openSheet('help','How to play',`<div class="scroll instructions">
-    ${rule('players','Choose how to play','Pass one phone between 3–20 friends, or host a room. Friends join with the QR, link or code. Keep the host tab open. Playing apart? The host can switch on Typed clues in the lobby.')}
+    ${rule('players','Choose how to play','Pass one phone between 2–20 friends, or host a room. Friends join with the QR, link or code. Keep the host tab open. Playing apart? The host can switch on Typed clues in the lobby.')}
+    ${rule('spy','Two-player duel',duelRules)}
     ${rule('card','Read your card once','Players see the same secret word. Imposters get the category and, if enabled, one hint at the start. Keep your role until the vote. Everyone has the same chance with each new word. You can be the imposter twice in a row.')}
     ${rule('chat','Take turns','Say your clue and tap Next, or type it and tap Send clue. Everyone in the room sees typed clues. Never give away the secret.')}
     ${rule('repeat','Vote or keep going','After everyone gives a clue, choose privately. A majority can start voting early. Otherwise, the same group goes again in a new order. The last round goes straight to voting.')}
     ${rule('vote','Catch the imposter','Everyone votes privately, including when you pass one phone around. Each imposter needs more than half the votes to be caught. If any escape, the imposters win.')}
-    ${rule('spy','One last guess','If all imposters are caught, each gets one try at the secret. One correct answer wins it for the imposters. If they all miss or pass, the other players win.')}
+    ${rule('spy','One last guess','Each caught imposter gets one try. One correct guess wins it for the imposters. Short answers like “wontons” for “fried wontons” count. If a good answer is missed, tap Count as correct on the result.')}
     ${rule('trophy','Keep score',scoringRules+' Tap the trophy for totals.')}
     </div>`,playBtn('close','Got it','check'))
 }
@@ -328,6 +342,7 @@ function handle(b){
   switch(action){
     case 'sound':prefs.sound=!prefs.sound;saveOptions();header();sound();break;
     case 'help':cover();help();break;
+    case 'duelInfo':duelInfo();break;
     case 'points':scoreSheet();break;
     case 'resetScores':if(mode==='setup')resetPrompt('');break;
     case 'confirmReset':
@@ -360,6 +375,9 @@ function handle(b){
     case 'advance':localAdvance();break;
     case 'pollVote':case 'pollMore':localPoll(action==='pollVote');break;
     case 'pick':pick(+id);break;
+    case 'trust':case 'accuse':localDuelCall(action);break;
+    case 'reviewGuess':if(mode==='result')reviewGuess(round.result,'');break;
+    case 'acceptGuess':localAcceptGuess();break;
     case 'reveal':localDecision();break;
     case 'guess':{
       const value=readGuess();
@@ -388,7 +406,7 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('click',e=>{
   const b=e.target.closest('button[data-do]');
   if(!b||b.disabled)return;
-  if(['advance','pollVote','pollMore','reveal','net-advance','net-pollVote','net-pollMore','net-skipTurn'].includes(b.dataset.do)){
+  if(['advance','pollVote','pollMore','reveal','trust','accuse','net-trust','net-accuse','net-advance','net-pollVote','net-pollMore','net-skipTurn'].includes(b.dataset.do)){
     if(performance.now()<protectedUntil)return;
     protectedUntil=performance.now()+370;
   }

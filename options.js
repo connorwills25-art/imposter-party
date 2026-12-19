@@ -1,5 +1,33 @@
 'use strict';
 let homeMode='local',inviteCode='',draft=null,editingRoom=false,localMatch=null,room=null;
+const duelRules='The detective sees the secret. The other player has a 50/50 chance of seeing it too or being the imposter. Trade clues, then the detective decides who’s bluffing. A right call earns 1 point. Fool the detective or guess the word after getting caught to steal it.';
+function duelIntro(){
+  return `<button class="row duel-intro" data-do="duelInfo">${icon('spy',42)}<span>Two-player duel<small>Detective vs suspect · How to play</small></span>${icon('chev',18)}</button>`;
+}
+function duelInfo(){
+  openSheet('duelInfo','Two-player duel',`<div class="scroll instructions">
+    <div>${icon('card',38)}<div><h3>Check your card</h3><p>One of you is randomly chosen as the detective and sees the secret. The suspect gets either the same word or the imposter card. It’s a coin flip.</p></div></div>
+    <div>${icon('chat',38)}<div><h3>Trade clues</h3><p>Take turns giving one clue. The detective should test the suspect without giving away the word. The suspect tries to fool the detective, even with a real word.</p></div></div>
+    <div>${icon('spy',38)}<div><h3>Trust or call the bluff?</h3><p>The detective chooses “Trust them” for the same word or “Call their bluff” for an imposter. A correct call wins the detective 1 point. A wrong call gives the suspect 1 point.</p></div></div>
+    <div>${icon('trophy',38)}<div><h3>One last guess</h3><p>A caught imposter gets one guess to steal the point. If a close answer gets rejected, tap Count as correct on the result.</p></div></div>
+  </div>`,playBtn('close','Got it','check'));
+}
+function duelCard(detective,spy,text,cat,emoji){
+  const title=detective?'You’re the detective':spy?'You’re the imposter':'You know the word';
+  const task=detective?'Test their clues. Do they know your word or are they bluffing?':
+    spy?'Convince the detective you know the word. If caught, you get one guess.':
+    'You’re the suspect. Give true but tricky clues. You win if the detective thinks you’re the imposter.';
+  return `<h2>${title}</h2><div class="category">${clean(emoji)} ${clean(cat)}</div>
+    <div class="reveal"><div class="kicker">${spy?(text?'Your hint':'No hint'):'Secret word'}</div>
+    <strong>${clean(text)||'???'}</strong></div><p>${task}</p>`;
+}
+function duelDecision(label,detective,suspect,prefix=''){
+  return `<section class="panel round poll-card duel-choice">${label}${icon('spy',54)}
+    <div class="poll-player">${prefix?'You’re the detective':'Pass to <b>'+detective+'</b>'}</div>
+    <h2>Trust or bluff?</h2><p>Did <b>${suspect}</b> see the secret word?</p>
+    <p class="same-word">A wrong call gives them the point.</p></section>
+    ${playBtn(prefix+'trust','Trust them','check')}${playBtn(prefix+'accuse','Call their bluff','spy')}`;
+}
 function ruleSummary(s){
   return s.laps+' round'+(s.laps===1?'':'s')+' · '+s.rounds+' game'+(s.rounds===1?'':'s')+(s.seconds?' · '+s.seconds+'s':'');
 }
@@ -36,10 +64,10 @@ function renderRules(){
   const max=room?Math.max(1,Math.floor((room.state.players.length-1)/2)):maxSpies();
   draft.spies=Math.min(draft.spies,max);
   const size=room?room.state.players.length:prefs.size;
-  const odds=size<3?'Need at least 3 players':draft.spies+' in '+size+' chance each game';
+  const odds=size<2?'Need at least 2 players':draft.spies+' in '+size+' chance each game';
   const typing=editingRoom&&draft.typed;
   el.innerHTML=(editingRoom?switchControl('rTyped','Typed clues','Send clues to the whole room',typing,''):'')+ruleStep('laps','Rounds','One turn each, same word',1,30)+ruleStep('rounds','Games','New word and roles',1,30)+
-    ruleStep('spies','Imposters',odds,1,max)+
+    (size===2?'<p class="sample"><b>Two-player duel</b><br>The suspect has a 50% chance of being the imposter.</p>':ruleStep('spies','Imposters',odds,1,max))+
     `<div class="timer-setting"><h3>Round timer</h3><p>Everyone shares the timer. It’s a reminder, so you can finish your turns.</p>
     <div class="time-picks">${[0,30,60,90,120,180].map(s=>`<button data-do="time" data-value="${s}" aria-pressed="${draft.seconds===s}">${s?s+'s':'Off'}</button>`).join('')}</div></div>`+
     switchControl('rHints','Imposter hint','One word at the start only',draft.hints,'')+
@@ -91,7 +119,7 @@ function roundTitle(s,num,lap){
 function turnScreen({settings,num,lap,turn,total,speaker,next,active,local=false,twist,deadline,cat,emoji,offline='',skip=false,sending=false}){
   const title=local?speaker:active?'Your turn!':speaker+'’s turn';
   const status=active?'Give one word out loud, then tap Next.':'Listen for the clue. The speaker taps Next.';
-  const after=next?`Up next <b>${next}</b>`:lap===settings.laps?'Voting is next':'Next up · Vote or keep going?';
+  const after=next?`Up next <b>${next}</b>`:endOfLap(total,lap,settings.laps);
   const action=active?playBtn(local?'advance':'net-advance',sending?'Passing turn…':'Next','chev',sending?'disabled':''):
     skip?playBtn('net-skipTurn','Skip offline player','chev'):'';
   return `<div class="progress"><strong>Turn ${turn+1} of ${total}</strong><span><i style="width:${100*(turn+1)/total}%"></i></span></div>
@@ -106,16 +134,21 @@ function turnScreen({settings,num,lap,turn,total,speaker,next,active,local=false
       <div class="up-next">${after}</div>${offline}
     </section>${action}`;
 }
+function endOfLap(total,lap,laps){
+  if(total===2)return lap===laps?'Next up · The detective decides':'Decide now or play another round?';
+  return lap===laps?'Voting is next':'Next up · Vote or keep going?';
+}
 function pollScreen(s,num,lap,person=''){
   const prefix=person?'':'net-';
+  const duel=(room?room.view.players.length:prefs.size)===2;
   return `<section class="panel round poll-card">
     ${roundTitle(s,num,lap)}${icon('vote',62)}
-    <h2>Vote or keep going?</h2>
+    <h2>${duel?'Ready to decide?':'Vote or keep going?'}</h2>
     ${person?`<div class="poll-player">Pass to <b>${person}</b></div>`:''}
-    <p>${person?'Make your choice privately.':'Choose on your own phone.'} A majority can start voting now. A tie means another round.</p>
+    <p>${person?'Make your choice privately.':'Choose on your own phone.'} ${duel?'If you both agree, the detective decides now. Otherwise, trade another clue.':'A majority can start voting now. A tie means another round.'}</p>
     <p class="same-word">Same word, same roles. No new hints.</p>
   </section>
-  ${playBtn(prefix+'pollVote','Vote now','vote')}
+  ${playBtn(prefix+'pollVote',duel?'Decide now':'Vote now','vote')}
   ${playBtn(prefix+'pollMore','Another round','repeat')}`;
 }
 function clockText(end){
@@ -153,6 +186,9 @@ function scoreSheet(){
   const canReset=room?room.hosting&&room.view.phase==='lobby':mode==='setup';
   const help=room?'Scores stay with this room. The host can reset them in the lobby.':'Scores stay in this tab. You can reset them from the setup screen.';
   const reset=canReset&&players.some(p=>p.score)?`<button data-do="${room?'net-':''}resetScores" class="link danger">Reset points</button>`:'';
+  if(players.length===2)return openSheet('points','Scores',`<div class="scroll points-body">${scoreboard(players)}
+    <p><b>One point per duel</b><br>The detective scores for a correct call. The suspect scores for fooling the detective or guessing the secret after being caught.</p>
+    <p>${help}</p></div>`,playBtn('close','Done','check')+reset);
   openSheet('points','Scores',`<div class="scroll points-body">${scoreboard(players)}
     <div class="score-rules">
       <div>Win the game <b>+1</b></div>
@@ -191,11 +227,37 @@ function confirmPass(prefix,offline=false){
     playBtn('close',offline?'Wait for them':'Keep guessing','')+
     `<button class="link danger" data-do="${prefix}${offline?'confirmSkip':'confirmPass'}">${offline?'Skip guess':'Give up guess'}</button>`);
 }
+function canReview(a){
+  return a?.reason==='missed'&&a.guesses.some(g=>g.text);
+}
+function reviewGuess(a,prefix){
+  if(!canReview(a))return;
+  const submitted=a.guesses.filter(g=>g.text).map(g=>'“'+clean(g.text)+'”').join(', ');
+  openSheet('reviewGuess','Count as correct?',`<div class="scroll approval">
+    <p>Secret word <b>${clean(a.word)}</b></p>
+    <p>${a.guesses.length>1?'Guesses':'Guess'} <b>${submitted}</b></p>
+    <p>If everyone agrees, this will replace the points for this game with ${a.spies.length>1?'1 point for each imposter':'1 point for the imposter'}.</p></div>`,
+    playBtn(prefix+'acceptGuess','Count as correct','check')+secondary('close','Keep original result'));
+}
 function outcomeCard(label,a,players,extra='',final=false){
   const name=id=>clean(players.find(p=>p.id===id)?.name||'Player');
+  const review=canReview(a)&&(!room||room.hosting)?`<button class="link review-guess" data-do="${room?'net-':''}reviewGuess">Count as correct</button>`:'';
+  const guesses=a.guesses.map(g=>`<div><span>${a.spies.length>1?name(g.id)+'’s guess':'Final guess'}</span><b>${clean(g.text)||'Passed'}</b></div>`).join('');
+  const success=a.accepted?'Guess accepted!':'Correct guess!';
+  if(players.length===2){
+    const suspect=players.find(p=>p.id!==a.detective).id;
+    const how={trusted:'The detective trusted the right person.',falseAlarm:'False alarm! Both cards had the word.',escaped:'The imposter fooled the detective.',correct:success+' The imposter steals the point.',missed:'The detective caught the bluff. The final guess missed.'};
+    return `<section class="panel round result-card">${label}${icon('trophy',52)}
+      <h2>${name(a.winners[0])} wins!</h2><p class="verdict">${how[a.reason]}</p>
+      <div class="reveal"><div class="kicker">Secret word</div><strong>${clean(a.word)}</strong></div>
+      <div class="summary"><div>Detective<b>${name(a.detective)}</b></div>
+      <div>${name(suspect)}’s card<b>${a.spies.length?'Imposter':'Same word'}</b></div>
+      <div>Decision<b>${a.suspects.length?'Called the bluff':'Trusted'}</b></div>${guesses}</div>${review}
+      ${scoreboard(players,a.awards,[],final)}${extra}</section>`;
+  }
   const multi=a.spies.length>1;
   const title=a.win?'Players win!':multi?'Imposters win!':'Imposter wins!';
-  const outcome=a.reason==='correct'?'Correct guess!':a.reason==='missed'?(multi?'No correct guesses.':'The guess missed.'):
+  const outcome=a.reason==='correct'?success:a.reason==='missed'?(multi?'No correct guesses.':'The guess missed.'):
     a.majority?(multi?'The group missed an imposter.':'The group picked the wrong player.'):'No majority. '+(multi?'The imposters escaped.':'The imposter escaped.');
   const spotters=a.winners.filter(id=>!a.spies.includes(id)&&(a.reason==='escaped'||a.awards[id]===2));
   const awards=a.win?(spotters.length?'Players get 1 point each, plus 1 for a correct vote.':'Each regular player earns 1 point.'):spotters.length?'Each imposter and anyone who spotted them gets 1 point.':multi?'Each imposter earns 1 point.':'The imposter earns 1 point.';
@@ -205,9 +267,9 @@ function outcomeCard(label,a,players,extra='',final=false){
     <div class="reveal"><div class="kicker">${multi?'The imposters':'The imposter'}</div>
       <strong>${a.spies.map(name).join(', ')}</strong></div>
     <div class="summary"><div>Secret word<b>${clean(a.word)}</b></div>
-      ${a.guesses.map(g=>`<div><span>${multi?name(g.id)+'’s guess':'Final guess'}</span><b>${clean(g.text)||'Passed'}</b></div>`).join('')}
+      ${guesses}
       <div>Group vote<b>${votes}</b></div>
-    </div>${scoreboard(players,a.awards,spotters,final)}${extra}</section>`;
+    </div>${review}${scoreboard(players,a.awards,spotters,final)}${extra}</section>`;
 }
 function setLocalClues(){
   round.turn=0;
@@ -251,8 +313,16 @@ function loadLocalPoints(){
     }
   }catch{}
 }
+function localDuelCall(action){
+  if(mode!=='vote'||prefs.size!==2||round.scored)return;
+  round.guesses=[];
+  const spy=round.spies.length>0;
+  if(action==='trust')return localFinish(spy?'escaped':'trusted');
+  if(spy)return screen('guess');
+  localFinish('falseAlarm');
+}
 function localDecision(){
-  if(mode!=='vote'||round.scored)return;
+  if(mode!=='vote'||prefs.size===2||round.scored)return;
   const id=round.order[round.voter],picked=round.votes;
   if(picked.length!==prefs.spies||new Set(picked).size!==prefs.spies||
     !picked.every(i=>Number.isInteger(i)&&i>=0&&i<prefs.size&&i!==id))return;
@@ -273,16 +343,25 @@ function localGuess(value){
   if(mode!=='guess'||round.scored)return;
   const id=round.spies[round.guesses.length];
   round.guesses.push({id,text:value});
-  if(value&&guessKey(value)===guessKey(round.word))return localFinish('correct');
+  if(value&&guessMatches(value,round.word,round.cat))return localFinish('correct');
   if(round.guesses.length===round.spies.length)return localFinish('missed');
   screen('guess');
 }
-function localFinish(reason){
+function localAcceptGuess(){
+  if(mode!=='result'||modal!=='reviewGuess'||!canReview(round.result))return;
+  closeSheet();
+  for(const p of localMatch.players)p.score-=round.result.awards[p.id]||0;
+  round.scored=false;
+  localFinish('correct',true);
+}
+function localFinish(reason,accepted=false){
   if(round.scored)return;
-  const win=reason==='missed';
-  const points=awardPoints(localMatch.players,round.spies,reason,round.correct);
+  const duel=prefs.size===2;
+  const points=duel?duelResult(people(),round.detective,round.spies,reason):
+    awardPoints(localMatch.players,round.spies,reason,round.correct);
+  if(duel)localMatch.players[points.winners[0]].score++;
   round.scored=true;
-  round.result={...round.ballot,reason,win,...points,guesses:round.guesses,word:round.word,spies:round.spies};
+  round.result={...round.ballot,reason,win:reason==='missed',...points,guesses:round.guesses,word:round.word,spies:round.spies,accepted};
   saveLocalPoints();
   sound('win');
   screen('result');

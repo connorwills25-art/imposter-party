@@ -1,5 +1,5 @@
 'use strict';
-const liveGameURL='https://connorwills25-art.github.io/imposter-party/?v=6';
+const liveGameURL='https://connorwills25-art.github.io/imposter-party/?v=7';
 const codeFormat=c=>c.slice(0,4)+' '+c.slice(4);
 const codeClean=c=>String(c||'').toUpperCase().replace(/[\s-]/g,'');
 const codeValid=c=>/^[A-HJ-NP-Z2-9]{8}$/.test(c);
@@ -19,13 +19,20 @@ function roomForm(){
     </section>${playBtn('net-connect',hosting?'Create room':'Join game',hosting?'plus':'play')}`;
 }
 function sessionData(){
-  try{return JSON.parse(sessionStorage.getItem('imp.live6'))}catch{return null}
+  try{return JSON.parse(sessionStorage.getItem('imp.live7'))}catch{return null}
 }
 function remember(r){
-  try{sessionStorage.setItem('imp.live6',JSON.stringify({code:r.code,hosting:r.hosting,name:r.name,key:r.identity.key,
+  try{sessionStorage.setItem('imp.live7',JSON.stringify({code:r.code,hosting:r.hosting,name:r.name,key:r.identity.key,
     state:r.hosting?r.state:null,serial:r.serial,revision:r.rev,at:Date.now()}))}catch{}
 }
 function initJoin(){
+  if(location.hash==='#duel'){
+    homeMode='local';
+    prefs.size=2;prefs.spies=1;
+    clearRoomURL();
+    screen('setup');
+    return;
+  }
   const hash=location.hash.match(/^#(join|host)=([a-zA-Z0-9-]+)$/);
   const save=sessionData();
   if(hash&&codeValid(codeClean(hash[2]))){
@@ -132,6 +139,7 @@ function sendView(r,p){
   r.wire.send(p.peer,{op:'view',me:p.id,rev:r.rev,at:Date.now(),view:roomView(r.state,p.id)});
 }
 function publish(r){
+  if(r.state.phase==='lobby'&&r.state.players.length===2)r.state.settings.spies=1;
   r.rev++;
   const last=r.view?.seq;
   r.view=roomView(r.state,'p0');
@@ -181,7 +189,7 @@ function hostReceive(r,peer,data){
 }
 function resetTurn(r){
   r.shown=false;r.picks=[];r.waiting=null;r.draftClue='';
-  if(modal==='passGuess'||modal==='points'||modal==='resetScores')closeSheet();
+  if(['passGuess','points','resetScores','reviewGuess','duelInfo'].includes(modal))closeSheet();
   if(r.view?.phase==='result')sound('win');
   if(r.view?.phase==='cards')sound('start');
 }
@@ -228,7 +236,7 @@ function endRoom(send=true){
     setTimeout(()=>r.wire.close(),500+35*(r.state?.players.length||1));
   }else r.wire?.close();
   room=null;
-  try{sessionStorage.removeItem('imp.live6')}catch{}
+  try{sessionStorage.removeItem('imp.live7')}catch{}
   clearRoomURL();closeSheet();homeMode=r.hosting?'host':'join';inviteCode=r.hosting?'':r.code;screen('setup');
 }
 function roster(v){
@@ -241,17 +249,20 @@ function roster(v){
 }
 function lobbyUI(r,v){
   const s=v.settings,n=v.players.length;
-  const info=`<div class="rule-chips"><span>${ruleSummary(s)}</span><span>${s.spies} imposter${s.spies>1?'s':''}</span><span>Hints ${s.hints?'on':'off'}</span>${s.twists?'<span>Twists on</span>':''}${r.hosting?'':s.typed?'<span>Typed clues</span>':'<span>Spoken clues</span>'}</div>`;
+  const roles=n===2?'50% chance of an imposter':s.spies+' imposter'+(s.spies>1?'s':'');
+  const info=`<div class="rule-chips"><span>${ruleSummary(s)}</span><span>${roles}</span><span>Hints ${s.hints?'on':'off'}</span>${s.twists?'<span>Twists on</span>':''}${r.hosting?'':s.typed?'<span>Typed clues</span>':'<span>Spoken clues</span>'}</div>`;
   const invite=r.hosting?`<div class="invite"><div class="qr">${r.qr}</div><div>
     <div class="kicker">Room code</div><h2>${codeFormat(r.code)}</h2>
     <button class="link-button" data-do="net-share">Share invite</button>
     <button class="link copy-invite" data-do="net-copy">Copy link</button></div></div>
     <p class="fine">Scan with a phone camera or enter the code in Join room. Keep this host tab open.</p>`:
     `<div class="kicker">Room ${codeFormat(r.code)}</div><h2>You’re in!</h2><p>Waiting for ${clean(v.players[0].name)} to start.</p>`;
-  const disabled=n<3||!v.players.every(p=>p.online)||s.spies*2>=n||!r.linked;
-  const label=n<3?'Need '+(3-n)+' more player'+(n===1?'s':''):s.spies*2>=n?'Reduce imposters or add players':!v.players.every(p=>p.online)?'Waiting for connections':'Start match';
+  const tooMany=n>2&&s.spies*2>=n;
+  const disabled=n<2||!v.players.every(p=>p.online)||tooMany||!r.linked;
+  const label=n<2?'Need 1 more player':tooMany?'Reduce imposters or add players':!v.players.every(p=>p.online)?'Waiting for connections':n===2?'Start duel':'Start match';
   return `<section class="panel room-lobby">${invite}
     <h3>Players (${n})</h3>${roster(v)}
+    ${n===2?duelIntro():''}
     ${r.hosting?'<div class="host-rules">'+switchControl('net-typed','Typed clues',s.typed?'Send clues to the room':'Play from different places',s.typed,icon('chat',42))+categoryControl()+optionsControl(s)+'</div>':'<h3>'+clean(s.category)+'</h3>'}
     ${info}${r.hosting&&v.players.some(p=>p.score)?'<button class="link lobby-reset" data-do="net-resetScores">Reset points</button>':''}</section>${r.hosting?playBtn('net-start',label,disabled?'':'play',disabled?'disabled':''):secondary('quit','Leave room')}`;
 }
@@ -276,11 +287,11 @@ function cardsUI(r,v){
   if(r.waiting||v.ready.includes(r.me)){
     return `<section class="panel round">${roundLabel(v)}${icon('card',64)}
       <h2>${r.waiting?'Checking in…':'Card hidden'}</h2>${waitingFor(v,v.ready)}</section>`+
-      (r.hosting&&v.players.every(p=>!p.online||v.ready.includes(p.id))?playBtn('net-skip','Skip offline players',''):'');
+      (v.players.length>2&&r.hosting&&v.players.every(p=>!p.online||v.ready.includes(p.id))?playBtn('net-skip','Skip offline players',''):'');
   }
   const {spy,text}=v.card;
   const hidden=`<h2>${nameOf(v,r.me)}, you’re up!</h2><div class="back-card"><i>?</i></div><p>Look at your own screen and keep your role secret.</p>`;
-  const front=`<h2>${spy?'You’re an imposter!':'You’re a player!'}</h2>
+  const front=v.players.length===2?duelCard(r.me===v.detective,spy,text,v.cat,v.emoji):`<h2>${spy?'You’re an imposter!':'You’re a player!'}</h2>
     <div class="category">${clean(v.emoji)} ${clean(v.cat)}</div>
     <div class="reveal"><div class="kicker">${spy?(v.settings.hints?'Your hint':'No hint'):'Secret word'}</div>
     <strong>${clean(text)||'???'}</strong></div>
@@ -308,7 +319,7 @@ function typedTurn(r,v){
   const offline=v.players.some(p=>p.id===id&&!p.online);
   const title=mine?'Your turn!':nameOf(v,id)+'’s turn';
   const deadline=v.deadline?v.deadline-r.clockDelta:0;
-  const subtitle=last?(v.lap===v.settings.laps?'Voting is next':'Next up · Vote or keep going?'):
+  const subtitle=last?endOfLap(v.players.length,v.lap,v.settings.laps):
     'Up next <b>'+(next===r.me?'You':nameOf(v,next))+'</b>';
   const compose=`<div class="composer">
     <label for="clueWord">Your clue</label><small>Everyone will see it. Keep the secret hidden.</small>
@@ -322,7 +333,7 @@ function typedTurn(r,v){
     ${deadline?`<div class="countdown" data-end="${deadline}">${clockText(deadline)}</div>`:''}
     ${clueLog(r,v)}${status}<div class="up-next">${subtitle}</div>
     </section>${mine?playBtn('net-clue',r.waiting?'Sending…':'Send clue','chev',r.waiting?'disabled':''):
-    r.hosting&&offline?playBtn('net-skipTurn','Skip offline player','chev'):''}`;
+    v.players.length>2&&r.hosting&&offline?playBtn('net-skipTurn','Skip offline player','chev'):''}`;
 }
 function sendClue(r,v){
   if(r.waiting||v.phase!=='clues'||!v.settings.typed||v.order[v.turn]!==r.me)return;
@@ -336,7 +347,7 @@ function sendClue(r,v){
 function cluesUI(r,v){
   if(v.settings.typed)return typedTurn(r,v);
   const speaker=v.order[v.turn],next=v.order[v.turn+1];
-  const active=speaker===r.me,skip=r.hosting&&v.players.some(p=>p.id===speaker&&!p.online);
+  const active=speaker===r.me,skip=v.players.length>2&&r.hosting&&v.players.some(p=>p.id===speaker&&!p.online);
   return turnScreen({settings:v.settings,num:v.num,lap:v.lap,turn:v.turn,total:v.order.length,
     speaker:nameOf(v,speaker),next:next?(next===r.me?'You':nameOf(v,next)):'',
     active,skip,sending:!!r.waiting,offline:offlineNote(v),cat:v.cat,emoji:v.emoji,
@@ -348,9 +359,17 @@ function choiceUI(r,v){
   return `<section class="panel round">${roundLabel(v)}${icon('vote',64)}
     <h2>${r.waiting?'Sending choice…':'Choice locked in'}</h2>
     ${waitingFor(v,v.chosen)}</section>`+
-    (r.hosting&&done?playBtn('net-finishPoll','Count choices so far','check'):'');
+    (v.players.length>2&&r.hosting&&done?playBtn('net-finishPoll','Count choices so far','check'):'');
 }
 function voteUI(r,v){
+  if(v.players.length===2){
+    const detective=nameOf(v,v.detective);
+    const other=v.players.find(p=>p.id!==v.detective);
+    if(r.me===v.detective&&!r.waiting)return duelDecision(roundLabel(v),detective,clean(other.name),'net-');
+    return `<section class="panel round poll-card">${roundLabel(v)}${icon('spy',58)}
+      <h2>${r.waiting?'Sending your call…':'Decision time'}</h2>
+      <p>${r.waiting?'One moment…':detective+' is deciding whether to trust you.'}</p>${offlineNote(v)}</section>`;
+  }
   const n=v.settings.spies;
   if(r.waiting||v.voted.includes(r.me)){
     return `<section class="panel round">${roundLabel(v)}${icon('vote',64)}<h2>${r.waiting?'Sending vote…':'Vote locked in'}</h2>${waitingFor(v,v.voted)}</section>`+
@@ -376,7 +395,7 @@ function guessUI(r,v){
     <div class="reveal"><div class="kicker">Last chance</div><strong>${who}’s guess</strong></div>
     <p>Keep the secret to yourself. ${who} gets one try to steal the point.</p>
     ${offline?'<p class="offline">Waiting for '+who+' to reconnect.</p>':'<p class="fine" role="status">Waiting for a guess…</p>'}
-    </section>`+(r.hosting&&offline?playBtn('net-skipGuess','Skip offline guess',''):'');
+    </section>`+(v.players.length>2&&r.hosting&&offline?playBtn('net-skipGuess','Skip offline guess',''):'');
 }
 function resultsUI(r,v){
   const final=v.num>=v.settings.rounds,canGo=v.players.every(p=>p.online);
@@ -444,6 +463,13 @@ function roomAction(b){
     return;
   }
   if(op==='clue')return sendClue(r,v);
+  if(op==='reviewGuess'&&r.hosting&&v.phase==='result')return reviewGuess(v.result,'net-');
+  if(op==='acceptGuess'){
+    if(r.hosting&&modal==='reviewGuess'&&v.phase==='result'&&canReview(v.result)){
+      closeSheet();issue('acceptGuess');
+    }
+    return;
+  }
   if(op==='remove'&&r.hosting){
     const p=r.state.players.find(p=>p.id===id);
     if(!p?.peer)return;
